@@ -1,0 +1,61 @@
+[project]
+name = "logos-web-auth"
+version = "0.1.0"
+description = "Módulo de autenticação e autorização para o logos-web: sessões stateless AES-256-GCM, hash de senhas scrypt, CSRF double-submit e grants efêmeros via logos-crypto, tudo como recursos CDI"
+readme = "README.md"
+requires-python = ">=3.14"
+keywords = ["logos", "web", "auth", "authorization", "cdi", "security"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Web Environment",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Security :: Cryptography",
+    "Topic :: Software Development :: Libraries",
+]
+dependencies = [
+    "logos-cdi>=0.8.1",
+    "logos-cli>=0.4.0",
+    "logos-crypto>=0.1.0",
+    "logos-web>=0.3.1",
+    "starlette>=1.10.0",
+]
+
+[project.urls]
+Repository = "https://github.com/logosophy/logos-web-auth"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "logos_web_auth"
+
+# ATENÇÃO: logos-crypto ainda não está publicado no Gemfury (404 em
+# https://pypi.fury.io/logosophy/logos-crypto/). Até lá ele entra por path
+# local; na publicação do logos-crypto no Fury, trocar esta linha para
+# `logos-crypto = { index = "fury" }` e remover o checkout extra do
+# logos-crypto no .github/workflows/ci.yml.
+[tool.uv.sources]
+logos-cdi = { index = "fury" }
+logos-cli = { index = "fury" }
+logos-crypto = { path = "../logos-crypto" }
+logos-web = { index = "fury" }
+
+[[tool.uv.index]]
+name = "fury"
+url = "https://pypi.fury.io/logosophy/"
+publish-url = "https://push.fury.io/logosophy/"
+explicit = true
+
+[dependency-groups]
+dev = [
+    "httpx2",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.0.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+asyncio_mode = "auto"

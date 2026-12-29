@@ -1,0 +1,125 @@
+# AGENTS.md — logos-web-auth
+
+Módulo de autenticação e autorização para o `logos-web`: sessões stateless
+(AES-256-GCM), hash de senhas (scrypt/PBKDF2), CSRF double-submit e grants
+efêmeros com binding de contexto — todas as camadas criptográficas vêm do
+`logos-crypto` como recursos CDI. Toda a lógica de auth vive aqui, registrada
+via CDI; o `logos-web` continua sem saber nada de autenticação.
+
+Gerado a partir de `logosophy/logos-module-template` (cookiecutter). Leia este
+arquivo antes de alterar o projeto.
+
+## Como o logos funciona
+
+- `Application(modules=[CryptoModule(secret_key=...), WebModule(...), WebAuthModule(...)])`
+  compõe os contextos CDI; cada módulo faz `context.nested(Container({...}))`
+  via `ContextBuilder` (container literal e declarativo, sem loops, sem
+  registro imperativo).
+- Injeção vai pelo construtor via parâmetros do `Service(...)`; referências
+  com `Reference`, classes por string com `Class` (`add_class`), grupos por
+  `Group` (`add_group`, lazy quando a resolução deve ser sob demanda),
+  `OptionalReference` (do `logos_web.reference`) para recurso que pode não
+  existir, `NextMiddlewareReference` para o próximo elo da cadeia de
+  middlewares, `Decorated(context)` para encadear no recurso já existente.
+- Recursos nomeados por prefixo: `web.auth.*`, `web.middleware.auth*`.
+- `main.py` na raiz expõe `app = Application(...)` para testes locais com
+  `LOGOS_APP_URL=main:app` e para rodar o servidor
+  (`uv run logos server:run`, que sobe `logos_web.asgi:app`).
+
+## Camadas de segurança (todas delegadas ao logos-crypto)
+
+| Camada | Recurso do logos-crypto | Uso no logos-web-auth |
+|---|---|---|
+| Hash de senhas | `crypto.hasher_type:<tipo>` (scrypt padrão) | `web.auth.hasher` instancia a classe do group; `web.auth.users` usa para criar usuários |
+| Sessão stateless | `crypto.ephemeral` (AES-256-GCM, exp/jti no envelope) | `web.auth.sessions`: cookie `logos_session`, AAD = fingerprint do request (IP+UA) |
+| CSRF | `crypto.csrf` (signed double-submit) | `web.auth.controller` protege POST login/logout (cookie + campo/header, HMAC + janela temporal) |
+| Autorização fina | `crypto.grants` (AAD = fingerprint, escopo por pedido) | `web.auth.service.login` emite grant efêmero com os escopos do usuário; `web.auth.authorizer` valida escopos da sessão |
+
+## Recursos registrados pelo WebAuthModule
+
+- `web.auth.user_store` — store padrão em memória (`MemoryUserStore`);
+  sobrescreva registrando outro `web.auth.user_store` num módulo depois deste.
+- `web.auth.hasher` — `HasherService`, instancia a classe de
+  `crypto.hasher_type:<tipo>` (parâmetro `hasher_type`, padrão `scrypt`).
+- `web.auth.users` — `UserService.create(username, password, scopes)` (hash + unicidade + senha mínima).
+- `web.auth.sessions` — `SessionService` (create/resolve de sessão + cookie).
+- `web.auth.csrf` / `web.auth.grants` — referências a `crypto.csrf` / `crypto.grants`.
+- `web.auth.service` — `AuthService`: `authenticate`, `login`, `resolve_request`.
+- `web.auth.authorizer` — `Authorizer` (`allows`/`require` por escopos; `'*'` é coringa).
+- `web.auth.guard` — `Guard` por request: lê `web.auth.user` do contexto.
+- `web.auth.controller` — endpoints JSON: `GET/POST <login_path>`, `POST <logout_path>`, `GET <me_path>`.
+- `web.middleware.auth` — injeta `web.auth.user`/`web.auth.session` no contexto do request.
+- `web.middleware.auth.required` — 401 (ou redirect 303 em GET se `login_redirect=True`).
+- `web.router_register` — `AuthRouteRegister` encadeado via `parent` (rotas de auth).
+
+Para ativar no servidor: `WebModule(middlewares=[..., 'web.middleware.auth'])`.
+
+## Convenções
+
+- `name` no `pyproject.toml` em **kebab-case** (`logos-web-auth`); pacote
+  importável em `src/` em **snake_case** (`logos_web_auth`).
+- Python >= 3.14, gerenciado com `uv` (build backend `uv_build`, wheel only).
+- Fontes `.py` em **CRLF**. Preservar ao editar.
+- Imports absolutos do pacote; `from __future__ import annotations` no topo.
+- Contratos como ABCs em `abstract.py` com `@abstractmethod` (corpo `...`);
+  implementações nos demais módulos; métodos de domínio são `async def`.
+- Exceção de domínio própria: `logos_web_auth.errors.AuthError(ValueError)`
+  (e `PermissionDeniedError(AuthError)`); falha explícita e cedo, sem fallback
+  silencioso em nada de segurança.
+- `__init__.py` só com o `WebAuthModule` — sem re-exports, sem `__all__`.
+- Imports: stdlib, linha em branco, third-party, linha em branco, local;
+  duas linhas em branco entre definições de top level (PEP 8). Type hints em
+  todas as assinaturas; atributos internos com `_` prefixo; `__init__`
+  explícito com `super().__init__()`.
+- Dependências: `logos-cdi` e `logos-web` do index privado Gemfury
+  `https://pypi.fury.io/logosophy/` (públicos para read); `logos-crypto` entra
+  por **path local** (`../logos-crypto`) até ser publicado no Fury — ver o
+  comentário no `pyproject.toml`. `starlette` vem do PyPI.
+- Zerovictor: nada de segredo em log, cookie de sessão sempre `HttpOnly` +
+  `SameSite=Lax`, CSRF por cookie não-HttpOnly (double-submit) comparado em
+  tempo constante.
+
+## Comandos úteis
+
+```bash
+uv lock && uv sync --dev     # instala deps (logos-crypto vem do path local)
+uv run pytest -q             # testes
+uv run logos server:run      # roda o servidor de exemplo (usa main.py)
+uv build --wheel             # gera só a wheel (dist/)
+```
+
+## Padrão de skills
+
+- **Skills do módulo** ficam em `src/logos_web_auth/skills/<slug>/SKILL.md`
+  (commitidas; entram no wheel como package data).
+- **Skills coletadas no projeto** vão para `.agents/skills/<slug>/` via
+  `logos collect:skills` e **não são commitidas** (`.agents/skills/` está no
+  `.gitignore`).
+
+## Publicação
+
+CI em `.github/workflows/ci.yml`: `test` em push/PR; `publish` em tags `v*`.
+**Antes de publicar este pacote no Fury**, publicar o `logos-crypto` e trocar
+o source de path para `index = "fury"` no `pyproject.toml` (e remover o
+checkout extra do logos-crypto no CI). Para publicar:
+`git tag v0.1.0 && git push origin v0.1.0`.
+
+## Filosofias do projeto (logos)
+
+- **CDI como cola**: o módulo registra recursos declarativamente; o app só
+  compõe módulos.
+- **Uma responsabilidade por recurso**: store guarda usuários, serviço orquestra
+  login, authorizer valida escopos, middleware injeta identidade no request.
+- **Falha explícita e cedo**: credenciais inválidas, sessão adulterada/expirada,
+  CSRF inválido, escopo insuficiente — tudo levanta `AuthError`/`CryptoError`
+  com mensagem clara; cookie de sessão inválido no request vira anônimo (não
+  derruba página pública).
+- **Segurança por construção**: a sessão é um token efêmero AES-256-GCM com
+  AAD no fingerprint do request (anti-bearer); a senha nunca é comparada em
+  texto (scrypt + `compare_digest` no logos-crypto); usuário inexistente faz
+  verify contra hash dummy para não vazar Timing; rehash automático quando
+  `needs_rehash`.
+- **Testes em camadas**: unitário com stubs locais (`Stub*`), integração
+  montando `Application(modules=[CryptoModule(...), WebAuthModule(...)])`, e
+  e2e via `TestClient` do Starlette com cookies reais. `uv run pytest -q`
+  verde, contagem de testes sempre crescendo a cada mudança de comportamento.
