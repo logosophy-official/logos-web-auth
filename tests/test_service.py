@@ -92,6 +92,57 @@ async def test_resolve_request_fingerprint_divergence_is_anonymous(app, seeded_u
     assert user is None and payload is None
 
 
+async def test_login_rate_limited_after_failures(secret_key):
+    from logos_cdi.application import Application
+    from logos_crypto import CryptoModule
+    from logos_web_auth import WebAuthModule
+    from logos_web_auth.errors import RateLimitError
+
+    app = Application(modules=[
+        CryptoModule(secret_key=secret_key),
+        WebAuthModule(max_login_attempts=3, login_window_seconds=900),
+    ])
+    users = app.get('web.auth.users')
+    await users.create('alice', 'senha-segura-123')
+    service = app.get('web.auth.service')
+    for _ in range(3):
+        with pytest.raises(AuthError, match='credenciais inválidas'):
+            await service.login('alice', 'errada', fingerprint='fp')
+    # estourado o limite: até a senha correta é recusada com RateLimitError
+    with pytest.raises(RateLimitError, match='limite'):
+        await service.login('alice', 'senha-segura-123', fingerprint='fp')
+
+
+async def test_successful_login_does_not_consume_window(app, seeded_user):
+    """Só falhas contam: logar certo várias vezes não bloqueia a chave."""
+    service = app.get('web.auth.service')
+    for _ in range(6):  # mais que o limite padrão (5)
+        user, token, _ = await service.login('alice', 'senha-segura-123', fingerprint='fp')
+        assert user.id == seeded_user.id
+        assert token
+
+
+async def test_logout_revokes_session_server_side(app, seeded_user):
+    from logos_web_auth.fingerprint import request_fingerprint
+
+    service = app.get('web.auth.service')
+    request = make_request()
+    fingerprint = request_fingerprint(request)
+    _, token, _ = await service.login('alice', 'senha-segura-123', fingerprint=fingerprint)
+    req = make_request(cookies={'logos_session': token})
+    user, _ = await service.resolve_request(req)
+    assert user is not None and user.id == seeded_user.id
+
+    await service.logout(req)
+    user2, payload2 = await service.resolve_request(req)
+    assert user2 is None and payload2 is None
+
+
+async def test_logout_without_cookie_is_noop(app):
+    service = app.get('web.auth.service')
+    await service.logout(make_request())
+
+
 def test_resolve_request_is_async_safe():
     """Sanidade: o contrato é assíncrono (assinatura async def)."""
     import inspect

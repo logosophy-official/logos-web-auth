@@ -38,8 +38,10 @@ e `GET /auth/me` (JSON) encadeadas no `web.router_register` existente.
 | `web.auth.user_store` | `AbstractUserStore` | padrão em memória; sobrescreva com o seu (banco) |
 | `web.auth.users` | `AbstractUserService` | `create(username, password, scopes)` com hash scrypt |
 | `web.auth.hasher` | `AbstractHasher` | instancia `crypto.hasher_type:<tipo>` (padrão `scrypt`) |
-| `web.auth.sessions` | `AbstractSessionService` | cookie `logos_session` HttpOnly, AAD = fingerprint IP+UA |
-| `web.auth.service` | `AbstractAuthService` | `authenticate` / `login` / `resolve_request` |
+| `web.auth.sessions` | `AbstractSessionService` | cookie `logos_session` HttpOnly, AAD = fingerprint IP+UA; `revoke()` (denylist em memória) |
+| `web.auth.service` | `AbstractAuthService` | `authenticate` / `login` / `logout` (revoga no servidor) / `resolve_request` |
+| `web.auth.rate_limiter` | `RateLimiter` | janela por `fingerprint:username` nas falhas de login → 429 (`max_login_attempts`, `login_window_seconds`) |
+| `web.auth.fingerprinter` | `Fingerprinter` | sha256(`ip|user-agent`); `trusted_proxies` habilita `X-Forwarded-For` só de proxies confiáveis |
 | `web.auth.authorizer` | `AbstractAuthorizer` | escopos da sessão; `'*'` = coringa |
 | `web.auth.guard` | — | por request: `require(['admin'])` levanta `PermissionDeniedError` |
 | `web.auth.csrf`, `web.auth.grants` | — | referências a `crypto.csrf` / `crypto.grants` |
@@ -51,20 +53,23 @@ e `GET /auth/me` (JSON) encadeadas no `web.router_register` existente.
 1. **Registro**: `await app.get('web.auth.users').create('alice', 'senha-...', scopes=['profile:read'])`.
 2. **Login**: `GET /auth/login` devolve `csrf_token` (e seta o cookie
    `logos_csrf`); `POST /auth/login` (form ou JSON com `username`, `password`,
-   `csrf_token`) valida o CSRF (double-submit + HMAC + janela temporal), verifica
-   a senha em tempo constante e devolve o cookie de sessão `logos_session`
-   (token efêmero AES-256-GCM, AAD = fingerprint do request) + um **grant**
-   efêmero com os escopos do usuário. Credenciais inválidas → 401 genérico.
+   `csrf_token`) rejeita body acima de `max_body_bytes` (413), valida o CSRF
+   (double-submit + HMAC + janela temporal, escopo amarrado ao fingerprint do
+   request), verifica a senha em tempo constante e devolve o cookie de sessão
+   `logos_session` (token efêmero AES-256-GCM, AAD = fingerprint do request) +
+   um **grant** efêmero com os escopos do usuário. Credenciais inválidas → 401
+   genérico; limite de falhas por `fingerprint:username` estourado → 429.
 3. **Request autenticado**: o middleware `web.middleware.auth` valida o cookie
    e injeta `web.auth.user` / `web.auth.session` no contexto do request.
-   Cookie inválido/expirado/fingerprint divergente = anônimo.
+   Cookie inválido/expirado/revogado/fingerprint divergente = anônimo.
 4. **Autorização**: `await context.get('web.auth.guard').require(['admin'])`
    (levanta `PermissionDeniedError`) ou `web.middleware.auth.required` para
    bloquear rotas inteiras. O grant efêmero do login pode ser usado para
    delegação fina via `crypto.grants.validate(grant, fingerprint)`.
-5. **Logout**: `POST /auth/logout` (com CSRF) limpa os cookies. A revogação
-   imediata por denylist de `jti` é extensão store-backed (futuro
-   logos-security) — aqui a sessão é stateless e morre no TTL.
+5. **Logout**: `POST /auth/logout` (com CSRF) **revoga o token no servidor**
+   (denylist de hash do token até o TTL) e limpa os cookies — token copiado
+   antes do logout não funciona mais. A denylist é em memória (vale por
+   processo); produção multi-worker exige store compartilhado (Redis/banco).
 
 ## Desenvolvimento
 

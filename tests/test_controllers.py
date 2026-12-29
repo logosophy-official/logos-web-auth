@@ -25,7 +25,7 @@ class AdminEndpoint:
         return JSONResponse({'ok': True, 'user': guard.user.username})
 
 
-class TestRouteRegister(AbstractRouteRegister):
+class AdminRouteRegister(AbstractRouteRegister):
 
     def __init__(self, parent=None):
         self._parent = parent
@@ -45,7 +45,7 @@ class AdminModule(AbstractModule):
             .add_service('test_controllers.AdminEndpoint', 'test_controllers.AdminEndpoint', {
                 'context': CurrentContext(),
             })
-            .add_service('web.router_register', 'test_controllers.TestRouteRegister', {
+            .add_service('web.router_register', 'test_controllers.AdminRouteRegister', {
                 'parent': Decorated(context),
             })
             .build()
@@ -180,6 +180,54 @@ def test_logout_clears_cookies(client):
     assert response.status_code == 200
     assert response.json() == {'ok': True}
     assert client.get('/auth/me').status_code == 401
+
+
+def test_logout_revokes_token_server_side(client, web_app):
+    """O token antigo, reapresentado por outro client, é recusado (denylist)."""
+    assert do_login(client).status_code == 200
+    token = client.cookies.get('logos_session')
+    csrf_token = client.cookies.get('logos_csrf')
+    assert client.post('/auth/logout', data={'csrf_token': csrf_token}).status_code == 200
+
+    client2 = TestClient(web_app.get('web.server'))
+    response = client2.get('/auth/me', headers={'cookie': f'logos_session={token}'})
+    assert response.status_code == 401
+
+
+def test_login_rate_limited_returns_429(secret_key):
+    app = make_web_app(
+        secret_key,
+        middlewares=['web.middleware.exception', 'web.middleware.auth'],
+        auth_module=WebAuthModule(max_login_attempts=3, login_window_seconds=900),
+    )
+    users = app.get('web.auth.users')
+    asyncio.run(users.create('alice', 'senha-segura-123', scopes=['profile:read']))
+    limited = TestClient(app.get('web.server'))
+    csrf_token = limited.get('/auth/login').json()['csrf_token']
+    codes = [
+        limited.post('/auth/login', data={'username': 'alice', 'password': 'errada', 'csrf_token': csrf_token}).status_code
+        for _ in range(4)
+    ]
+    assert codes == [401, 401, 401, 429]
+
+
+def test_login_body_too_large_returns_413(client):
+    big = b'username=alice&password=' + b'x' * 20000
+    response = client.post('/auth/login', content=big, headers={'content-type': 'application/x-www-form-urlencoded'})
+    assert response.status_code == 413
+    assert 'error' in response.json()
+
+
+def test_csrf_token_bound_to_request_fingerprint(client):
+    """Token CSRF emitido para um fingerprint não valida em outro (IP/UA)."""
+    form = client.get('/auth/login', headers={'User-Agent': 'navegador-a'})
+    csrf_token = form.json()['csrf_token']
+    response = client.post(
+        '/auth/login',
+        data={'username': 'alice', 'password': 'senha-segura-123', 'csrf_token': csrf_token},
+        headers={'User-Agent': 'navegador-b'},
+    )
+    assert response.status_code == 403
 
 
 def test_admin_route_forbidden_without_scope(admin_client):

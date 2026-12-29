@@ -78,7 +78,11 @@ class AbstractSessionService(ABC):
 
     @abstractmethod
     async def resolve(self, token: str, fingerprint: str = '') -> Awaitable[Tuple[Mapping[str, Any], AbstractUser]]:
-        """Valida o token e devolve (payload, usuário); levanta AuthError/CryptoError se inválido."""
+        """Valida o token e devolve (payload, usuário); levanta AuthError/CryptoError se inválido ou revogado."""
+
+    @abstractmethod
+    async def revoke(self, token: str, fingerprint: str = '') -> Awaitable[None]:
+        """Revoga o token (denylist) até o fim do TTL; logout chama isso."""
 
     @abstractmethod
     def apply_cookie(self, response: Response, token: str) -> None: ...
@@ -101,6 +105,10 @@ class AbstractAuthService(ABC):
     @abstractmethod
     async def resolve_request(self, request: Request) -> Awaitable[Tuple[Optional[AbstractUser], Optional[Mapping[str, Any]]]]:
         """Resolve o usuário do request a partir do cookie; (None, None) se anônimo."""
+
+    @abstractmethod
+    async def logout(self, request: Request) -> Awaitable[None]:
+        """Revoga a sessão do cookie no servidor (denylist) — logout real, não só limpar cookie."""
 
 
 class AbstractAuthorizer(ABC):

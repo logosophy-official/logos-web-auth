@@ -34,8 +34,10 @@ O módulo registra as rotas JSON `GET/POST /auth/login`, `POST /auth/logout`,
 | `web.auth.user_store` | `get_by_username` / `get_by_id` / `save` (upsert); padrão `MemoryUserStore`, sobrescreva com o seu store |
 | `web.auth.users` | `await create(username, password, scopes=())` — valida, faz hash scrypt e salva |
 | `web.auth.hasher` | `hash` / `verify` / `needs_rehash` — instancia `crypto.hasher_type:<tipo>` (padrão `scrypt`) |
-| `web.auth.sessions` | `create(user, fingerprint)` → token; `resolve(token, fingerprint)` → (payload, user); `apply_cookie` / `clear_cookie` |
-| `web.auth.service` | `authenticate(u, p)`, `login(u, p, fingerprint)` → (user, session_token, grant), `resolve_request(request)` |
+| `web.auth.sessions` | `create(user, fingerprint)` → token; `resolve(token, fingerprint)`; `revoke(token, fingerprint)` (denylist); `apply_cookie` / `clear_cookie` |
+| `web.auth.service` | `authenticate(u, p)`, `login(u, p, fingerprint)` → (user, session_token, grant), `logout(request)` revoga no servidor, `resolve_request(request)` |
+| `web.auth.rate_limiter` | `check(key)` / `hit(key)` por `fingerprint:username`; login estourado → 429 |
+| `web.auth.fingerprinter` | `of(request)` → sha256(`ip|user-agent`); `trusted_proxies` habilita `X-Forwarded-For` só de proxy confiável |
 | `web.auth.authorizer` | `allows(user, scopes)` / `require(user, scopes)`; `'*'` é coringa |
 | `web.auth.guard` | por request: `require(['admin'])` levanta `PermissionDeniedError` |
 | `web.auth.csrf` / `web.auth.grants` | referências a `crypto.csrf` / `crypto.grants` |
@@ -53,14 +55,16 @@ Adicione os nomes à lista `middlewares=` do `WebModule`, depois de exception/lo
 
 1. `GET /auth/login` → `{"csrf_token": ...}` + cookie `logos_csrf` (não-HttpOnly).
 2. `POST /auth/login` com `username`, `password`, `csrf_token` (form ou JSON;
-   também aceita header `X-CSRF-Token`) → valida CSRF double-submit (comparação
-   em tempo constante + HMAC + janela temporal) → 200 com `{"user": ..., "grant": ...}`
+   também aceita header `X-CSRF-Token`) → 413 se o body passar de `max_body_bytes`,
+   valida CSRF double-submit (comparação em tempo constante + HMAC + janela temporal,
+   escopo amarrado ao fingerprint do request) → 200 com `{"user": ..., "grant": ...}`
    e cookie `logos_session` (HttpOnly, SameSite=Lax, token efêmero AES-256-GCM
-   com AAD = fingerprint IP+UA do request). Credenciais erradas → 401 genérico.
+   com AAD = fingerprint IP+UA do request). Credenciais erradas → 401 genérico;
+   limite de falhas por fingerprint+username estourado → 429.
 3. Requests seguintes: o middleware resolve a sessão pelo cookie. Cookie
    adulterado/expirado ou fingerprint divergente = anônimo.
 4. `GET /auth/me` → usuário autenticado (401 se anônimo). `POST /auth/logout`
-   (com CSRF) limpa os cookies.
+   (com CSRF) **revoga o token no servidor** (denylist) e limpa os cookies.
 
 ## Regras inegociáveis
 

@@ -74,6 +74,46 @@ async def test_disabled_user_session_rejected(app, seeded_user):
         await sessions.resolve(token, fingerprint='fp-1')
 
 
+async def test_revoked_session_rejected(app, seeded_user):
+    sessions = app.get('web.auth.sessions')
+    token = await sessions.create(seeded_user, fingerprint='fp-1')
+    payload, user = await sessions.resolve(token, fingerprint='fp-1')
+    assert user.id == seeded_user.id
+
+    await sessions.revoke(token, fingerprint='fp-1')
+    assert sessions.is_revoked(token)
+    with pytest.raises(AuthError, match='revogada'):
+        await sessions.resolve(token, fingerprint='fp-1')
+
+
+async def test_revoke_requires_valid_token(app):
+    sessions = app.get('web.auth.sessions')
+    with pytest.raises(CryptoError):
+        await sessions.revoke('token-invalido', fingerprint='fp-1')
+    assert not sessions.is_revoked('token-invalido')
+
+
+async def test_other_tokens_still_work_after_revoke(app, seeded_user):
+    sessions = app.get('web.auth.sessions')
+    t1 = await sessions.create(seeded_user, fingerprint='fp-1')
+    t2 = await sessions.create(seeded_user, fingerprint='fp-1')
+    await sessions.revoke(t1, fingerprint='fp-1')
+    payload, user = await sessions.resolve(t2, fingerprint='fp-1')
+    assert user.id == seeded_user.id
+
+
+async def test_revoked_entry_expires_from_denylist(app, seeded_user):
+    import time
+
+    sessions = app.get('web.auth.sessions')
+    token = await sessions.create(seeded_user, fingerprint='fp-1')
+    await sessions.revoke(token, fingerprint='fp-1')
+    assert sessions.is_revoked(token)
+    for digest in list(sessions._revoked):
+        sessions._revoked[digest] = time.monotonic() - 1
+    assert not sessions.is_revoked(token)
+
+
 async def test_apply_cookie_sets_httponly_and_clear_removes(app):
     sessions = app.get('web.auth.sessions')
     response = Response()

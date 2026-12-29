@@ -31,9 +31,11 @@ arquivo antes de alterar o projeto.
 | Camada | Recurso do logos-crypto | Uso no logos-web-auth |
 |---|---|---|
 | Hash de senhas | `crypto.hasher_type:<tipo>` (scrypt padrão) | `web.auth.hasher` instancia a classe do group; `web.auth.users` usa para criar usuários |
-| Sessão stateless | `crypto.ephemeral` (AES-256-GCM, exp/jti no envelope) | `web.auth.sessions`: cookie `logos_session`, AAD = fingerprint do request (IP+UA) |
-| CSRF | `crypto.csrf` (signed double-submit) | `web.auth.controller` protege POST login/logout (cookie + campo/header, HMAC + janela temporal) |
+| Sessão stateless | `crypto.ephemeral` (AES-256-GCM, exp/jti no envelope) | `web.auth.sessions`: cookie `logos_session`, AAD = fingerprint do request (IP+UA), denylist de revogação em memória no logout |
+| CSRF | `crypto.csrf` (signed double-submit) | `web.auth.controller` protege POST login/logout (cookie + campo/header, HMAC + janela temporal, escopo amarrado ao fingerprint) |
 | Autorização fina | `crypto.grants` (AAD = fingerprint, escopo por pedido) | `web.auth.service.login` emite grant efêmero com os escopos do usuário; `web.auth.authorizer` valida escopos da sessão |
+| Rate limit | — (janela em memória por chave) | `web.auth.rate_limiter`: falhas de login por `fingerprint:username` → 429; só falhas contam |
+| Fingerprint | — | `web.auth.fingerprinter`: sha256(`ip|user-agent`); `trusted_proxies` (IPs/CIDRs) habilita `X-Forwarded-For` só de proxy confiável |
 
 ## Recursos registrados pelo WebAuthModule
 
@@ -42,9 +44,11 @@ arquivo antes de alterar o projeto.
 - `web.auth.hasher` — `HasherService`, instancia a classe de
   `crypto.hasher_type:<tipo>` (parâmetro `hasher_type`, padrão `scrypt`).
 - `web.auth.users` — `UserService.create(username, password, scopes)` (hash + unicidade + senha mínima).
-- `web.auth.sessions` — `SessionService` (create/resolve de sessão + cookie).
+- `web.auth.sessions` — `SessionService` (create/resolve/revoke de sessão + cookie).
+- `web.auth.rate_limiter` — `RateLimiter` (`max_login_attempts`/`login_window_seconds` do módulo).
+- `web.auth.fingerprinter` — `Fingerprinter` (`trusted_proxies` do módulo).
 - `web.auth.csrf` / `web.auth.grants` — referências a `crypto.csrf` / `crypto.grants`.
-- `web.auth.service` — `AuthService`: `authenticate`, `login`, `resolve_request`.
+- `web.auth.service` — `AuthService`: `authenticate`, `login`, `logout` (revoga no servidor), `resolve_request`.
 - `web.auth.authorizer` — `Authorizer` (`allows`/`require` por escopos; `'*'` é coringa).
 - `web.auth.guard` — `Guard` por request: lê `web.auth.user` do contexto.
 - `web.auth.controller` — endpoints JSON: `GET/POST <login_path>`, `POST <logout_path>`, `GET <me_path>`.
@@ -75,9 +79,12 @@ Para ativar no servidor: `WebModule(middlewares=[..., 'web.middleware.auth'])`.
   `https://pypi.fury.io/logosophy/` (públicos para read); `logos-crypto` entra
   por **path local** (`../logos-crypto`) até ser publicado no Fury — ver o
   comentário no `pyproject.toml`. `starlette` vem do PyPI.
-- Zerovictor: nada de segredo em log, cookie de sessão sempre `HttpOnly` +
-  `SameSite=Lax`, CSRF por cookie não-HttpOnly (double-submit) comparado em
-  tempo constante.
+- Segurança de entrada/saída: nada de segredo em log; cookie de sessão sempre
+  `HttpOnly` + `SameSite=Lax`; CSRF por cookie não-HttpOnly (double-submit)
+  comparado em tempo constante e com escopo amarrado ao fingerprint; body de
+  login limitado (`max_body_bytes` → 413); falhas de login limitadas por
+  `fingerprint:username` (429); logout revoga o token no servidor (denylist de
+  hash do token, em memória por processo).
 
 ## Comandos úteis
 

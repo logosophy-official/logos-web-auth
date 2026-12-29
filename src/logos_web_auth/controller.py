@@ -9,39 +9,59 @@ from starlette.responses import JSONResponse, Response
 from logos_cdi.abstract import AbstractContext
 from logos_crypto.abstract import AbstractCsrfService
 from logos_web_auth.abstract import AbstractAuthService, AbstractSessionService, AbstractUser
-from logos_web_auth.errors import AuthError
-from logos_web_auth.fingerprint import request_fingerprint
+from logos_web_auth.errors import AuthError, RateLimitError, RequestTooLargeError
+from logos_web_auth.fingerprint import Fingerprinter
 
 
 class AuthController:
     """Endpoints JSON de autenticação: GET/POST login, POST logout, GET me.
 
     POSTs são protegidos por CSRF double-submit (cookie `logos_csrf` não-HttpOnly
-    + campo `csrf_token`/header `X-CSRF-Token`, Comparação em tempo constante +
-    assinatura HMAC e janela temporal do `crypto.csrf`). O login emite o cookie
-    de sessão `logos_session` (HttpOnly, SameSite=Lax) e um grant efêmero com os
-    escopos do usuário.
+    + campo `csrf_token`/header `X-CSRF-Token`, comparação em tempo constante +
+    assinatura HMAC e janela temporal do `crypto.csrf`); o escopo do token CSRF
+    leva o fingerprint do request, então o token só vale no contexto que o
+    recebeu. O login limita o tamanho do body (413) e o número de falhas por
+    fingerprint+username (429); emite o cookie de sessão `logos_session`
+    (HttpOnly, SameSite=Lax) e um grant efêmero com os escopos do usuário. O
+    logout revoga o token no servidor (denylist) e limpa os cookies.
     """
 
     def __init__(self, auth: AbstractAuthService, csrf: AbstractCsrfService,
                  sessions: AbstractSessionService,
                  user: Optional[AbstractUser], context: AbstractContext,
+                 fingerprinter: Optional[Fingerprinter] = None,
                  csrf_enabled: bool = True, csrf_cookie: str = 'logos_csrf',
-                 csrf_scope: str = 'auth:login', secure: bool = False) -> None:
+                 csrf_scope: str = 'auth:login', secure: bool = False,
+                 max_body_bytes: int = 16384) -> None:
         self._auth = auth
         self._csrf = csrf
         self._sessions = sessions
         self._user = user
         self._context = context
+        self._fingerprinter = fingerprinter or Fingerprinter()
         self._csrf_enabled = csrf_enabled
         self._csrf_cookie = csrf_cookie
         self._csrf_scope = csrf_scope
         self._secure = secure
+        self._max_body_bytes = max_body_bytes
+
+    def _csrf_scope_for(self, request: Request) -> str:
+        """Escopo do CSRF amarrado ao fingerprint: token de um contexto não
+        valida em outro (IP/UA divergente)."""
+        return f'{self._csrf_scope}:{self._fingerprinter.of(request)}'
 
     async def _payload(self, request: Request) -> Mapping[str, Any]:
         """Body do pedido como mapping: JSON ou form urlencoded (parse manual,
-        sem depender de python-multipart); outros content-types caem no
-        request.form() do Starlette."""
+        sem depender de python-multipart). Rejeita Content-Length acima de
+        `max_body_bytes` com 413 antes de ler o body."""
+        content_length = request.headers.get('content-length')
+        if content_length is not None:
+            try:
+                length = int(content_length)
+            except ValueError:
+                length = -1
+            if length > self._max_body_bytes:
+                raise RequestTooLargeError(f'body excede {self._max_body_bytes} bytes')
         content_type = request.headers.get('content-type', '')
         if 'application/json' in content_type:
             body = await request.json()
@@ -53,6 +73,12 @@ class AuthController:
             return {key: values[0] for key, values in parse_qs(raw, keep_blank_values=True).items()}
         return dict(await request.form())
 
+    async def _read_payload(self, request: Request) -> tuple[Optional[Mapping[str, Any]], Optional[JSONResponse]]:
+        try:
+            return await self._payload(request), None
+        except RequestTooLargeError as error:
+            return None, JSONResponse({'error': str(error)}, status_code=413)
+
     async def _csrf_error(self, request: Request, payload: Mapping[str, Any]) -> Optional[JSONResponse]:
         if not self._csrf_enabled:
             return None
@@ -60,28 +86,35 @@ class AuthController:
         cookie = request.cookies.get(self._csrf_cookie) or ''
         if not token or not cookie or not hmac.compare_digest(token, cookie):
             return JSONResponse({'error': 'csrf inválido'}, status_code=400)
-        if not await self._csrf.validate(token, self._csrf_scope):
+        if not await self._csrf.validate(token, self._csrf_scope_for(request)):
             return JSONResponse({'error': 'csrf inválido ou expirado'}, status_code=403)
         return None
 
     async def login_form(self, request: Request) -> Response:
-        """GET <login_path>: emite token CSRF (double-submit) no JSON + no cookie."""
-        token = await self._csrf.generate(self._csrf_scope)
+        """GET <login_path>: emite token CSRF (double-submit, escopo amarrado ao
+        fingerprint) no JSON + no cookie."""
+        token = await self._csrf.generate(self._csrf_scope_for(request))
         response = JSONResponse({'csrf_token': token})
         response.set_cookie(self._csrf_cookie, token, httponly=False, samesite='lax',
                             secure=self._secure, path='/')
         return response
 
     async def login(self, request: Request) -> Response:
-        """POST <login_path>: valida CSRF, autentica e seta o cookie de sessão."""
-        payload = await self._payload(request)
+        """POST <login_path>: 413 se o body estourar o limite, valida CSRF,
+        aplica rate limit (429) e autentica; emite o cookie de sessão."""
+        payload, error_response = await self._read_payload(request)
+        if error_response is not None:
+            return error_response
         error = await self._csrf_error(request, payload)
         if error is not None:
             return error
         username = str(payload.get('username') or '')
         password = str(payload.get('password') or '')
+        fingerprint = self._fingerprinter.of(request)
         try:
-            user, token, grant = await self._auth.login(username, password, request_fingerprint(request))
+            user, token, grant = await self._auth.login(username, password, fingerprint)
+        except RateLimitError as error:
+            return JSONResponse({'error': str(error)}, status_code=429)
         except AuthError:
             return JSONResponse({'error': 'invalid_credentials'}, status_code=401)
         response = JSONResponse({'user': user.public_dict(), 'grant': grant})
@@ -89,11 +122,15 @@ class AuthController:
         return response
 
     async def logout(self, request: Request) -> Response:
-        """POST <logout_path>: valida CSRF e limpa os cookies de sessão e CSRF."""
-        payload = await self._payload(request)
+        """POST <logout_path>: valida CSRF, revoga a sessão no servidor e limpa
+        os cookies de sessão e CSRF."""
+        payload, error_response = await self._read_payload(request)
+        if error_response is not None:
+            return error_response
         error = await self._csrf_error(request, payload)
         if error is not None:
             return error
+        await self._auth.logout(request)
         response = JSONResponse({'ok': True})
         self._sessions.clear_cookie(response)
         response.delete_cookie(self._csrf_cookie, path='/', secure=self._secure)
