@@ -21,7 +21,10 @@ class Fingerprinter:
     def __init__(self, trusted_proxies: Sequence[str] = ()) -> None:
         self._networks = tuple(ipaddress.ip_network(p, strict=False) for p in trusted_proxies)
 
-    def of(self, request: Request) -> str:
+    def ip_of(self, request: Request) -> str:
+        """IP efektivo do cliente: o do socket, ou o primeiro de X-Forwarded-For
+        quando o socket é de um proxy em `trusted_proxies` (header spoofado de
+        qualquer outra origem é ignorado)."""
         ip = request.client.host if request.client else ''
         if self._networks and ip:
             try:
@@ -32,8 +35,11 @@ class Fingerprinter:
                 forwarded = request.headers.get('x-forwarded-for', '')
                 if forwarded:
                     ip = forwarded.split(',')[0].strip()
+        return ip
+
+    def of(self, request: Request) -> str:
         user_agent = request.headers.get('user-agent', '')
-        return hashlib.sha256(f'{ip}|{user_agent}'.encode('utf-8')).hexdigest()
+        return hashlib.sha256(f'{self.ip_of(request)}|{user_agent}'.encode('utf-8')).hexdigest()
 
 
 def request_fingerprint(request: Request) -> str:

@@ -99,8 +99,9 @@ class AbstractAuthService(ABC):
         """Verifica credenciais; levanta AuthError('credenciais inválidas') em falha."""
 
     @abstractmethod
-    async def login(self, username: str, password: str, fingerprint: str = '') -> Awaitable[Tuple[AbstractUser, str, Optional[str]]]:
-        """Autentica e emite (usuário, token de sessão, grant efêmero opcional)."""
+    async def login(self, username: str, password: str, fingerprint: str = '', rate_key: Optional[str] = None) -> Awaitable[Tuple[AbstractUser, str, Optional[str]]]:
+        """Autentica e emite (usuário, token de sessão, grant efêmero opcional).
+        `rate_key` é a chave do rate limit (IP+username); se None, usa o fingerprint."""
 
     @abstractmethod
     async def resolve_request(self, request: Request) -> Awaitable[Tuple[Optional[AbstractUser], Optional[Mapping[str, Any]]]]:

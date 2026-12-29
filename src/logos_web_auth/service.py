@@ -60,8 +60,11 @@ class AuthService(AbstractAuthService):
             await self._store.save(user.with_changes(password_hash=await self._hasher.hash(password)))
         return user
 
-    async def login(self, username: str, password: str, fingerprint: str = '') -> Tuple[AbstractUser, str, Optional[str]]:
-        key = f'{fingerprint}:{username.lower()}'
+    async def login(self, username: str, password: str, fingerprint: str = '',
+                    rate_key: Optional[str] = None) -> Tuple[AbstractUser, str, Optional[str]]:
+        # a chave do rate limit usa o IP (não o fingerprint, que inclui o
+        # User-Agent spoofável) — trocar de UA não pode resetar o limite
+        key = rate_key if rate_key is not None else f'{fingerprint}:{username.lower()}'
         if self._limiter is not None:
             await self._limiter.check(key)
         try:

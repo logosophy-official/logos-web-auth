@@ -50,10 +50,10 @@ class AuthController:
         valida em outro (IP/UA divergente)."""
         return f'{self._csrf_scope}:{self._fingerprinter.of(request)}'
 
-    async def _payload(self, request: Request) -> Mapping[str, Any]:
-        """Body do pedido como mapping: JSON ou form urlencoded (parse manual,
-        sem depender de python-multipart). Rejeita Content-Length acima de
-        `max_body_bytes` com 413 antes de ler o body."""
+    async def _read_body(self, request: Request) -> bytes:
+        """Lê o body inteiro aplicando o limite `max_body_bytes` (413): via
+        Content-Length quando presente, ou acumulando o stream até max+1 quando
+        ausente (chunked) — body gigante nunca é lido por completo."""
         content_length = request.headers.get('content-length')
         if content_length is not None:
             try:
@@ -62,15 +62,30 @@ class AuthController:
                 length = -1
             if length > self._max_body_bytes:
                 raise RequestTooLargeError(f'body excede {self._max_body_bytes} bytes')
+            return await request.body()
+        parts: list[bytes] = []
+        size = 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > self._max_body_bytes:
+                raise RequestTooLargeError(f'body excede {self._max_body_bytes} bytes')
+            parts.append(chunk)
+        return b''.join(parts)
+
+    async def _payload(self, request: Request) -> Mapping[str, Any]:
+        """Body do pedido como mapping: JSON ou form urlencoded (parse manual,
+        sem depender de python-multipart); limite de tamanho em `_read_body`."""
+        body = await self._read_body(request)
         content_type = request.headers.get('content-type', '')
         if 'application/json' in content_type:
-            body = await request.json()
-            return body if isinstance(body, Mapping) else {}
+            import json
+
+            parsed = json.loads(body.decode('utf-8')) if body else {}
+            return parsed if isinstance(parsed, Mapping) else {}
         if 'application/x-www-form-urlencoded' in content_type:
             from urllib.parse import parse_qs
 
-            raw = (await request.body()).decode('utf-8')
-            return {key: values[0] for key, values in parse_qs(raw, keep_blank_values=True).items()}
+            return {key: values[0] for key, values in parse_qs(body.decode('utf-8'), keep_blank_values=True).items()}
         return dict(await request.form())
 
     async def _read_payload(self, request: Request) -> tuple[Optional[Mapping[str, Any]], Optional[JSONResponse]]:
@@ -111,8 +126,10 @@ class AuthController:
         username = str(payload.get('username') or '')
         password = str(payload.get('password') or '')
         fingerprint = self._fingerprinter.of(request)
+        # rate limit por IP real + username (UA não entra: seria spoofável)
+        rate_key = f'{self._fingerprinter.ip_of(request)}:{username.lower()}'
         try:
-            user, token, grant = await self._auth.login(username, password, fingerprint)
+            user, token, grant = await self._auth.login(username, password, fingerprint, rate_key=rate_key)
         except RateLimitError as error:
             return JSONResponse({'error': str(error)}, status_code=429)
         except AuthError:

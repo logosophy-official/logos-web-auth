@@ -113,6 +113,29 @@ async def test_login_rate_limited_after_failures(secret_key):
         await service.login('alice', 'senha-segura-123', fingerprint='fp')
 
 
+async def test_rate_limit_keyed_by_ip_not_spoofable_ua(secret_key):
+    """Trocar o User-Agent (muda o fingerprint) NÃO pode resetar o rate limit:
+    a chave é rate_key (IP+username), não o fingerprint."""
+    from logos_cdi.application import Application
+    from logos_crypto import CryptoModule
+    from logos_web_auth import WebAuthModule
+    from logos_web_auth.errors import RateLimitError
+
+    app = Application(modules=[
+        CryptoModule(secret_key=secret_key),
+        WebAuthModule(max_login_attempts=2, login_window_seconds=900),
+    ])
+    users = app.get('web.auth.users')
+    await users.create('alice', 'senha-segura-123')
+    service = app.get('web.auth.service')
+    rate_key = '1.2.3.4:alice'
+    for fp in ('fp-ua-a', 'fp-ua-b'):  # fingerprint (UA) muda, IP não
+        with pytest.raises(AuthError, match='credenciais inválidas'):
+            await service.login('alice', 'errada', fingerprint=fp, rate_key=rate_key)
+    with pytest.raises(RateLimitError, match='limite'):
+        await service.login('alice', 'senha-segura-123', fingerprint='fp-ua-c', rate_key=rate_key)
+
+
 async def test_successful_login_does_not_consume_window(app, seeded_user):
     """Só falhas contam: logar certo várias vezes não bloqueia a chave."""
     service = app.get('web.auth.service')

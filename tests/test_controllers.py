@@ -218,6 +218,35 @@ def test_login_body_too_large_returns_413(client):
     assert 'error' in response.json()
 
 
+def test_login_chunked_body_without_content_length_also_413(client):
+    """Sem Content-Length (chunked), o limite é aplicado lendo no máximo max+1."""
+    chunks = iter([b'username=alice&password=' + b'x' * 10000, b'y' * 10000])
+    response = client.post('/auth/login', content=chunks, headers={'content-type': 'application/x-www-form-urlencoded'})
+    assert response.status_code == 413
+
+
+def test_rate_limit_not_reset_by_changing_user_agent(secret_key):
+    """Trocar o UA entre as falhas não reseta o limite (chave = IP+username)."""
+    app = make_web_app(
+        secret_key,
+        middlewares=['web.middleware.exception', 'web.middleware.auth'],
+        auth_module=WebAuthModule(max_login_attempts=3, login_window_seconds=900),
+    )
+    users = app.get('web.auth.users')
+    asyncio.run(users.create('alice', 'senha-segura-123', scopes=['profile:read']))
+    client = TestClient(app.get('web.server'))
+    codes = []
+    for i in range(4):
+        csrf_token = client.get('/auth/login', headers={'User-Agent': f'ua-{i}'}).json()['csrf_token']
+        response = client.post(
+            '/auth/login',
+            data={'username': 'alice', 'password': 'errada', 'csrf_token': csrf_token},
+            headers={'User-Agent': f'ua-{i}'},
+        )
+        codes.append(response.status_code)
+    assert codes == [401, 401, 401, 429]
+
+
 def test_csrf_token_bound_to_request_fingerprint(client):
     """Token CSRF emitido para um fingerprint não valida em outro (IP/UA)."""
     form = client.get('/auth/login', headers={'User-Agent': 'navegador-a'})

@@ -36,7 +36,7 @@ O módulo registra as rotas JSON `GET/POST /auth/login`, `POST /auth/logout`,
 | `web.auth.hasher` | `hash` / `verify` / `needs_rehash` — instancia `crypto.hasher_type:<tipo>` (padrão `scrypt`) |
 | `web.auth.sessions` | `create(user, fingerprint)` → token; `resolve(token, fingerprint)`; `revoke(token, fingerprint)` (denylist); `apply_cookie` / `clear_cookie` |
 | `web.auth.service` | `authenticate(u, p)`, `login(u, p, fingerprint)` → (user, session_token, grant), `logout(request)` revoga no servidor, `resolve_request(request)` |
-| `web.auth.rate_limiter` | `check(key)` / `hit(key)` por `fingerprint:username`; login estourado → 429 |
+| `web.auth.rate_limiter` | `check(key)` / `hit(key)` por `IP:username` (rate_key — UA não entra na chave); login estourado → 429 |
 | `web.auth.fingerprinter` | `of(request)` → sha256(`ip|user-agent`); `trusted_proxies` habilita `X-Forwarded-For` só de proxy confiável |
 | `web.auth.authorizer` | `allows(user, scopes)` / `require(user, scopes)`; `'*'` é coringa |
 | `web.auth.guard` | por request: `require(['admin'])` levanta `PermissionDeniedError` |

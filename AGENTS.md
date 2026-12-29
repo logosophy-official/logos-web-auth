@@ -34,7 +34,7 @@ arquivo antes de alterar o projeto.
 | Sessão stateless | `crypto.ephemeral` (AES-256-GCM, exp/jti no envelope) | `web.auth.sessions`: cookie `logos_session`, AAD = fingerprint do request (IP+UA), denylist de revogação em memória no logout |
 | CSRF | `crypto.csrf` (signed double-submit) | `web.auth.controller` protege POST login/logout (cookie + campo/header, HMAC + janela temporal, escopo amarrado ao fingerprint) |
 | Autorização fina | `crypto.grants` (AAD = fingerprint, escopo por pedido) | `web.auth.service.login` emite grant efêmero com os escopos do usuário; `web.auth.authorizer` valida escopos da sessão |
-| Rate limit | — (janela em memória por chave) | `web.auth.rate_limiter`: falhas de login por `fingerprint:username` → 429; só falhas contam |
+| Rate limit | — (janela em memória por chave) | `web.auth.rate_limiter`: falhas de login por `IP:username` (rate_key — nunca o fingerprint, que inclui UA spoofável) → 429; só falhas contam |
 | Fingerprint | — | `web.auth.fingerprinter`: sha256(`ip|user-agent`); `trusted_proxies` (IPs/CIDRs) habilita `X-Forwarded-For` só de proxy confiável |
 
 ## Recursos registrados pelo WebAuthModule

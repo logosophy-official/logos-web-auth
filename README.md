@@ -40,7 +40,7 @@ e `GET /auth/me` (JSON) encadeadas no `web.router_register` existente.
 | `web.auth.hasher` | `AbstractHasher` | instancia `crypto.hasher_type:<tipo>` (padrão `scrypt`) |
 | `web.auth.sessions` | `AbstractSessionService` | cookie `logos_session` HttpOnly, AAD = fingerprint IP+UA; `revoke()` (denylist em memória) |
 | `web.auth.service` | `AbstractAuthService` | `authenticate` / `login` / `logout` (revoga no servidor) / `resolve_request` |
-| `web.auth.rate_limiter` | `RateLimiter` | janela por `fingerprint:username` nas falhas de login → 429 (`max_login_attempts`, `login_window_seconds`) |
+| `web.auth.rate_limiter` | `RateLimiter` | janela por `IP:username` (rate_key) nas falhas de login → 429 (`max_login_attempts`, `login_window_seconds`); trocar de User-Agent não reseta |
 | `web.auth.fingerprinter` | `Fingerprinter` | sha256(`ip|user-agent`); `trusted_proxies` habilita `X-Forwarded-For` só de proxies confiáveis |
 | `web.auth.authorizer` | `AbstractAuthorizer` | escopos da sessão; `'*'` = coringa |
 | `web.auth.guard` | — | por request: `require(['admin'])` levanta `PermissionDeniedError` |
@@ -58,7 +58,8 @@ e `GET /auth/me` (JSON) encadeadas no `web.router_register` existente.
    request), verifica a senha em tempo constante e devolve o cookie de sessão
    `logos_session` (token efêmero AES-256-GCM, AAD = fingerprint do request) +
    um **grant** efêmero com os escopos do usuário. Credenciais inválidas → 401
-   genérico; limite de falhas por `fingerprint:username` estourado → 429.
+   genérico; limite de falhas por `IP:username` estourado → 429 (trocar de
+   User-Agent não reseta o limite).
 3. **Request autenticado**: o middleware `web.middleware.auth` valida o cookie
    e injeta `web.auth.user` / `web.auth.session` no contexto do request.
    Cookie inválido/expirado/revogado/fingerprint divergente = anônimo.
