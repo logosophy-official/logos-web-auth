@@ -20,6 +20,11 @@ class AbstractUser(ABC):
 
     @property
     @abstractmethod
+    def email(self) -> Optional[str]:
+        """Email verificado (se houver) — usado no userinfo do SSO."""
+
+    @property
+    @abstractmethod
     def password_hash(self) -> str: ...
 
     @property

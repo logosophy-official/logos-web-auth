@@ -32,59 +32,7 @@ def make_app(secret_key, **kwargs):
     ])
 
 
-class AsgiResponse:
-
-    def __init__(self, status, headers, body):
-        self.status_code = status
-        self.headers = {k.decode('latin-1').lower(): v.decode('latin-1') for k, v in headers}
-        self.body = body
-        self.text = body.decode('utf-8', 'replace')
-
-    def json(self):
-        return json.loads(self.body)
-
-
-class AsgiClient:
-    """Client mínimo por ASGI direto (o TestClient deforma paths longos neste setup)."""
-
-    def __init__(self, server):
-        self.server = server
-        self.cookies = {}
-
-    def get(self, path, query=''):
-        raw_headers = []
-        if self.cookies:
-            raw_headers.append((b'cookie', '; '.join(f'{k}={v}' for k, v in self.cookies.items()).encode('latin-1')))
-        raw_headers.append((b'user-agent', b'pytest-asgi'))
-        scope = {
-            'type': 'http', 'method': 'GET', 'path': path, 'query_string': query.encode('latin-1'),
-            'headers': raw_headers, 'client': ('testclient', 50000), 'scheme': 'http', 'server': ('testserver', 80),
-        }
-        messages = []
-
-        async def run():
-            async def receive():
-                return {'type': 'http.request', 'body': b'', 'more_body': False}
-
-            async def send(message):
-                messages.append(message)
-
-            await self.server(scope, receive, send)
-
-        asyncio.run(run())
-        status = next(m['status'] for m in messages if m['type'] == 'http.response.start')
-        headers = next(m['headers'] for m in messages if m['type'] == 'http.response.start')
-        body = b''.join(m.get('body', b'') for m in messages if m['type'] == 'http.response.body')
-        response = AsgiResponse(status, headers, body)
-        for key, value in headers:
-            if key.decode('latin-1').lower() == 'set-cookie':
-                pair = value.decode('latin-1').split(';', 1)[0]
-                name, _, val = pair.partition('=')
-                if val:
-                    self.cookies[name] = val
-                else:
-                    self.cookies.pop(name, None)
-        return response
+from tests.asgi_client import AsgiClient
 
 
 @pytest.fixture

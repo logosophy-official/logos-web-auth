@@ -60,6 +60,29 @@ class OAuthRouteRegister(AbstractRouteRegister):
         return router
 
 
+class SsoRouteRegister(AbstractRouteRegister):
+    """Rotas do IdP (lado provedor): GET {prefix}/authorize, POST {prefix}/token,
+    GET {prefix}/userinfo — no `web.auth.sso.controller`."""
+
+    def __init__(self, parent: Optional[AbstractRouteRegister] = None,
+                 controller: str = 'web.auth.sso.controller',
+                 prefix: str = '/oauth') -> None:
+        self._parent = parent
+        self._controller = controller
+        self._prefix = prefix.rstrip('/')
+
+    def define_routes(self, router: AbstractRouter) -> AbstractRouter:
+        router = router.add_route(f'{self._prefix}/authorize', ['GET'],
+                                 Method(self._controller, 'authorize'), name='sso.authorize')
+        router = router.add_route(f'{self._prefix}/token', ['POST'],
+                                 Method(self._controller, 'token'), name='sso.token')
+        router = router.add_route(f'{self._prefix}/userinfo', ['GET'],
+                                 Method(self._controller, 'userinfo'), name='sso.userinfo')
+        if self._parent is not None:
+            router = self._parent.define_routes(router)
+        return router
+
+
 class ScopedYamlRouteRegister(YamlRouteRegister):
     """YamlRouteRegister que lê `auth:` e `scopes:` de cada rota e devolve
     `ScopedMethod` — a permissão declarada no YAML é validada automaticamente

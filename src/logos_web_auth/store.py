@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     username_blind TEXT NOT NULL UNIQUE,
     username_record TEXT NOT NULL,
+    email_blind TEXT NOT NULL DEFAULT '',
+    email_record TEXT NOT NULL DEFAULT '',
     password_hash TEXT NOT NULL,
     scopes TEXT NOT NULL,
     disabled INTEGER NOT NULL DEFAULT 0,
@@ -60,7 +62,7 @@ class SqliteUserStore(AbstractUserStore):
         blind = self._vault.blind_index(username)
         with self._lock:
             row = self._conn.execute(
-                'SELECT id, username_record, password_hash, scopes, disabled, created_at'
+                'SELECT id, username_record, email_record, password_hash, scopes, disabled, created_at'
                 ' FROM users WHERE username_blind = ?',
                 (blind,),
             ).fetchone()
@@ -71,7 +73,7 @@ class SqliteUserStore(AbstractUserStore):
     async def get_by_id(self, user_id: str) -> Optional[AbstractUser]:
         with self._lock:
             row = self._conn.execute(
-                'SELECT id, username_record, password_hash, scopes, disabled, created_at'
+                'SELECT id, username_record, email_record, password_hash, scopes, disabled, created_at'
                 ' FROM users WHERE id = ?',
                 (user_id,),
             ).fetchone()
@@ -80,14 +82,20 @@ class SqliteUserStore(AbstractUserStore):
         return await self._row_to_user(row)
 
     async def _row_to_user(self, row) -> AbstractUser:
-        user_id, record_json, password_hash, scopes_json, disabled, created_at = row
+        user_id, record_json, email_record_json, password_hash, scopes_json, disabled, created_at = row
         record = json.loads(record_json)
         username = (await self._vault.open(
             self._credential_id(user_id), record, aad=self._aad(user_id),
         )).decode('utf-8')
+        email = None
+        if email_record_json:
+            email = (await self._vault.open(
+                f'email:{user_id}', json.loads(email_record_json), aad=self._aad(user_id),
+            )).decode('utf-8')
         return UserRecord(
             id=user_id,
             username=username,
+            email=email,
             password_hash=password_hash,
             scopes=tuple(json.loads(scopes_json)),
             disabled=bool(disabled),
@@ -99,6 +107,13 @@ class SqliteUserStore(AbstractUserStore):
         record = await self._vault.seal(
             self._credential_id(user.id), user.username.encode('utf-8'), aad=self._aad(user.id),
         )
+        email_blind = self._vault.blind_index(user.email) if user.email else ''
+        email_record = ''
+        if user.email:
+            sealed_email = await self._vault.seal(
+                f'email:{user.id}', user.email.encode('utf-8'), aad=self._aad(user.id),
+            )
+            email_record = json.dumps(sealed_email)
         with self._lock:
             existing = self._conn.execute(
                 'SELECT id FROM users WHERE username_blind = ?', (blind,),
@@ -108,14 +123,15 @@ class SqliteUserStore(AbstractUserStore):
             self._conn.execute('BEGIN IMMEDIATE')
             try:
                 self._conn.execute(
-                    'INSERT INTO users (id, username_blind, username_record, password_hash, scopes, disabled, created_at)'
-                    ' VALUES (?, ?, ?, ?, ?, ?, ?)'
+                    'INSERT INTO users (id, username_blind, username_record, email_blind, email_record, password_hash, scopes, disabled, created_at)'
+                    ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
                     ' ON CONFLICT(id) DO UPDATE SET'
                     ' username_blind=excluded.username_blind, username_record=excluded.username_record,'
+                    ' email_blind=excluded.email_blind, email_record=excluded.email_record,'
                     ' password_hash=excluded.password_hash, scopes=excluded.scopes,'
                     ' disabled=excluded.disabled, created_at=excluded.created_at',
                     (
-                        user.id, blind, json.dumps(record), user.password_hash,
+                        user.id, blind, json.dumps(record), email_blind, email_record, user.password_hash,
                         json.dumps(list(user.scopes)), int(user.disabled), user.created_at,
                     ),
                 )
@@ -128,7 +144,7 @@ class SqliteUserStore(AbstractUserStore):
     async def list_all(self) -> list[AbstractUser]:
         with self._lock:
             rows = self._conn.execute(
-                'SELECT id, username_record, password_hash, scopes, disabled, created_at FROM users'
+                'SELECT id, username_record, email_record, password_hash, scopes, disabled, created_at FROM users'
             ).fetchall()
         return [await self._row_to_user(row) for row in rows]
 

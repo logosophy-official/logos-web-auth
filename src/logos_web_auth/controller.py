@@ -4,7 +4,7 @@ import hmac
 from typing import Any, Mapping, Optional
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse, RedirectResponse, Response
 
 from logos_cdi.abstract import AbstractContext
 from logos_crypto.abstract import AbstractCsrfService
@@ -136,6 +136,12 @@ class AuthController:
             return JSONResponse({'error': 'invalid_credentials'}, status_code=401)
         response = JSONResponse({'user': user.public_dict(), 'grant': grant})
         self._sessions.apply_cookie(response, token)
+        # fluxo SSO: se veio ?next=<path relativo>, volta pra lá após logar
+        next_path = request.query_params.get('next')
+        if next_path and next_path.startswith('/') and not next_path.startswith('//'):
+            redirect = RedirectResponse(next_path, status_code=303)
+            self._sessions.apply_cookie(redirect, token)
+            return redirect
         return response
 
     async def logout(self, request: Request) -> Response:

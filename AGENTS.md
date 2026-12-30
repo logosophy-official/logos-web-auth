@@ -78,6 +78,14 @@ arquivo antes de alterar o projeto.
   vínculos `web.auth.oauth.identities` (Memory/SQLite, email cifrado via vault).
   Nunca logar tokens do provedor; client_secret só server-side (env
   OAUTH_<NAME>_CLIENT_SECRET).
+- SSO/IdP próprio (`oauth_clients={...}` no módulo): group `web.auth.sso.client` +
+  `web.auth.sso.client:<id>` por client (`SsoClient`), `web.auth.sso` (`SsoService`:
+  authorize/token/userinfo) e `web.auth.sso.controller`; rotas
+  `{sso_prefix}/authorize|token|userinfo` (padrão `/oauth/...`). Code efêmero
+  single-use (denylist sha256), PKCE S256, redirect_uri em allowlist exata,
+  client_secret via `hmac.compare_digest` (401), id_token via
+  `crypto.token_factory` 'signed' (omitido sem signing_key → modo só access_token).
+  `sso_issuer` vira o `iss`; prefixo/ttls via `sso_prefix`/`sso_code_ttl`/`sso_access_ttl`.
 - `web.middleware.auth` — injeta `web.auth.user`/`web.auth.session` no contexto do request.
 - `web.middleware.auth.required` — 401 (ou redirect 303 em GET se `login_redirect=True`).
 - `web.router_register` — `AuthRouteRegister` encadeado via `parent` (rotas de auth).

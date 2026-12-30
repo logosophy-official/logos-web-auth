@@ -157,6 +157,51 @@ não configurado → 404. Vínculos ficam em `web.auth.oauth.identities`
 (`MemoryOAuthIdentityStore` ou `SqliteOAuthIdentityStore` com email cifrado via
 `crypto.vault`, igual ao user store).
 
+## Atuar como SSO / IdP (OAuth2 + OIDC provider)
+
+Com `oauth_clients={...}` o próprio logos-web-auth vira **provedor de identidade**:
+seus outros apps fazem login aqui (SSO interno). Para usar **outros** SSO
+(Google, Keycloak, Auth0...), use `oauth_providers` acima — dá para combinar os
+dois: o login do IdP também aceita login por provedores externos (federação).
+
+```python
+WebAuthModule(
+    oauth_clients={
+        'app1': {
+            'client_secret': '...',  # ou env SSO_CLIENT_APP1_SECRET
+            'redirect_uris': ['https://app1.example/cb'],  # allowlist, match exato
+            'scopes': ['openid', 'profile', 'email'],
+        },
+    },
+    sso_issuer='https://auth.meusite.com',  # vira o iss do id_token
+    # sso_prefix='/oauth' (padrão), sso_code_ttl=60, sso_access_ttl=3600
+)
+```
+
+Endpoints (prefixo `sso_prefix`, padrão `/oauth`):
+
+- `GET /oauth/authorize?client_id=...&redirect_uri=...&response_type=code&scope=...&state=...&code_challenge=...&code_challenge_method=S256&nonce=...`
+  — sem sessão, redireciona (303) para `/auth/login?next=...` e volta ao authorize
+  depois do login; com sessão, 303 para o `redirect_uri` com `code` + `state`
+- `POST /oauth/token` (form: `grant_type=authorization_code`, `code`, `redirect_uri`,
+  `client_id`, `client_secret`, `code_verifier`) → `{"access_token", "token_type": "Bearer",
+  "expires_in", "scope"}` e, se o `CryptoModule` tiver `signing_key`, também `id_token`
+  assinado via `crypto.token_factory` 'signed' (clientes logos validam com
+  `await token_factory.validate('signed', id_token)`; clientes externos não-logos não
+  têm como validar Ed25519 sem a chave pública). Sem `signing_key` emite só
+  `access_token` (modo OAuth2 puro, sem OIDC)
+- `GET /oauth/userinfo` com `Authorization: Bearer <access_token>` → claims filtrados
+  pelo escopo: `sub` sempre; `preferred_username` (profile/openid); `email` +
+  `email_verified` (email)
+
+Segurança: `redirect_uri` conferido contra a allowlist exata (anti open redirect →
+400 `invalid_redirect_uri`); `client_secret` comparado com `hmac.compare_digest`
+(401 `invalid_client`); code efêmero de TTL curto (60s) e **single-use**
+(denylist de sha256(code) — replay → 400 `invalid_grant`); PKCE S256 obrigatório
+por padrão (`require_pkce=False` no client desliga); escopos pedidos precisam
+estar dentro dos escopos do client (400 `invalid_scope`); body do token limitado
+por `max_body_bytes` (413).
+
 ## Permissões por rota (declarativo, sem tocar no logos-web)
 
 Declare `auth`/`scopes` na própria rota — o handler fica limpo e a validação é

@@ -88,6 +88,19 @@ getpass (recomendado), env `LOGOS_USER_PASSWORD` ou `--password` (fica no
 histórico do shell). Nunca imprime senha/hash; username duplicado/senha curta
 → exit 1. Funciona com o store persistente (`user_store_path`).
 
+## SSO: provedor (IdP) e cliente de outros SSO
+
+- **Provedor (IdP)**: `WebAuthModule(oauth_clients={'app1': {'client_secret': '...',
+  'redirect_uris': ['https://app1.example/cb'], 'scopes': ['openid', 'profile', 'email']}})`
+  expõe `GET {sso_prefix}/authorize`, `POST {sso_prefix}/token`,
+  `GET {sso_prefix}/userinfo` (padrão `/oauth/...`). Fluxo authorization code +
+  PKCE S256 single-use; `id_token` via `crypto.token_factory` 'signed' quando o
+  `CryptoModule` tem `signing_key` (sem ela, só `access_token`). `client_secret`
+  também pode vir da env `SSO_CLIENT_<ID>_SECRET`.
+- **Cliente de outros SSO**: `WebAuthModule(oauth_providers={'google': {...}})`
+  expõe `/auth/oauth/<provider>/login|callback` (detalhes no README).
+- Os dois combinam: o login do IdP aceita provedores externos (federação).
+
 ## Regras inegociáveis
 
 - Sessão é token efêmero do `crypto.ephemeral` com AAD no fingerprint — nunca

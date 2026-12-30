@@ -321,7 +321,7 @@ class OAuthService:
         while await self._users.get_by_username(username) is not None:
             suffix += 1
             username = f'{base}_{suffix}'
-        user = UserRecord(id=uuid.uuid4().hex, username=username, password_hash='', scopes=())
+        user = UserRecord(id=uuid.uuid4().hex, username=username, password_hash='', scopes=(), email=email.lower())
         await self._users.save(user)
         await self._identities.link(provider, subject, email, user.id)
         return user
