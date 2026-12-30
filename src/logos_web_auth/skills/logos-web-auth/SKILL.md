@@ -31,7 +31,7 @@ O módulo registra as rotas JSON `GET/POST /auth/login`, `POST /auth/logout`,
 
 | Recurso | Uso |
 |---|---|
-| `web.auth.user_store` | `get_by_username` / `get_by_id` / `save` (upsert); padrão `MemoryUserStore`, sobrescreva com o seu store |
+| `web.auth.user_store` | `get_by_username` / `get_by_id` / `save` (upsert); padrão `MemoryUserStore`; com `WebAuthModule(user_store_path=...)` vira `SqliteUserStore` (SQLite WAL 0600, username cifrado via `crypto.vault` + blind index — nunca pickle, CWE-502) |
 | `web.auth.users` | `await create(username, password, scopes=())` — valida, faz hash scrypt e salva |
 | `web.auth.hasher` | `hash` / `verify` / `needs_rehash` — instancia `crypto.hasher_type:<tipo>` (padrão `scrypt`) |
 | `web.auth.sessions` | `create(user, fingerprint)` → token; `resolve(token, fingerprint)`; `revoke(token, fingerprint)` (denylist); `apply_cookie` / `clear_cookie` |

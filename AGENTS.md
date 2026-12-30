@@ -39,8 +39,12 @@ arquivo antes de alterar o projeto.
 
 ## Recursos registrados pelo WebAuthModule
 
-- `web.auth.user_store` — store padrão em memória (`MemoryUserStore`);
-  sobrescreva registrando outro `web.auth.user_store` num módulo depois deste.
+- `web.auth.user_store` — padrão `MemoryUserStore`; com
+  `WebAuthModule(user_store_path='data/users.db')` vira `SqliteUserStore`
+  (`store.py`): SQLite WAL + `BEGIN IMMEDIATE` + lock, permissão 0600, username
+  cifrado via `crypto.vault` (blind index HMAC para busca) — à prova de dump.
+  **Nunca pickle** (CWE-502: desserializar executa código). Sobrescreva
+  registrando outro `web.auth.user_store` num módulo depois deste.
 - `web.auth.hasher` — `HasherService`, instancia a classe de
   `crypto.hasher_type:<tipo>` (parâmetro `hasher_type`, padrão `scrypt`).
 - `web.auth.users` — `UserService.create(username, password, scopes)` (hash + unicidade + senha mínima).

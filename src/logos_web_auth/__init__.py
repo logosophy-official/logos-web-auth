@@ -29,7 +29,8 @@ class WebAuthModule(AbstractModule):
                  csrf_scope: str = 'auth:login', grant_ttl: int = 300,
                  login_path: str = '/auth/login', logout_path: str = '/auth/logout',
                  me_path: str = '/auth/me', login_redirect: bool = False,
-                 register_routes: bool = True, routes_yaml: Optional[str] = None) -> None:
+                 register_routes: bool = True, routes_yaml: Optional[str] = None,
+                 user_store_path: Optional[str] = None) -> None:
         super().__init__()
         self.cookie_name = cookie_name
         self.session_ttl = session_ttl
@@ -51,11 +52,19 @@ class WebAuthModule(AbstractModule):
         self.login_redirect = login_redirect
         self.register_routes = register_routes
         self.routes_yaml = routes_yaml
+        self.user_store_path = user_store_path
 
     def define_context(self, context: Any) -> Any:
+        builder = ContextBuilder(context)
+        if self.user_store_path:
+            builder.add_singleton('web.auth.user_store', 'logos_web_auth.store.SqliteUserStore', {
+                'path': self.user_store_path,
+                'vault': Reference('crypto.vault'),
+            })
+        else:
+            builder.add_singleton('web.auth.user_store', 'logos_web_auth.users.MemoryUserStore', {})
         builder = (
-            ContextBuilder(context)
-            .add_singleton('web.auth.user_store', 'logos_web_auth.users.MemoryUserStore', {})
+            builder
             .add_singleton('web.auth.hasher', 'logos_web_auth.hashing.HasherService', {
                 'context': Reference('context'),
                 'hasher_type': self.hasher_type,

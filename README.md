@@ -72,6 +72,37 @@ e `GET /auth/me` (JSON) encadeadas no `web.router_register` existente.
    antes do logout não funciona mais. A denylist é em memória (vale por
    processo); produção multi-worker exige store compartilhado (Redis/banco).
 
+## Store persistente de usuários (SQLite, à prova de dump)
+
+Para não recriar usuários a cada subida do servidor:
+
+```python
+WebAuthModule(user_store_path='data/users.db')   # default: MemoryUserStore
+```
+
+`SqliteUserStore` (`store.py`): arquivo único SQLite com WAL, `BEGIN IMMEDIATE`
++ lock, permissão `0600`. **À prova de dump**: o username não fica em texto
+claro — só o blind index (HMAC via `crypto.vault.blind_index`) para busca exata
+e o valor cifrado (`crypto.vault.seal`, AAD = id do usuário, anti-swapping de
+linhas). A senha fica só como hash scrypt.
+
+> **Nunca pickle para persistência**: desserializar pickle executa código
+> arbitrário (CWE-502) — um arquivo comprometido vira RCE. SQLite é a escolha
+> segura (transacional, sem servidor, stdlib).
+
+Criar o primeiro usuário (uma vez só):
+
+```bash
+uv run python -c "
+import asyncio, secrets
+from logos_cdi.application import Application
+from logos_crypto import CryptoModule
+from logos_web_auth import WebAuthModule
+app = Application(modules=[CryptoModule(secret_key=bytes.fromhex('...')), WebAuthModule(user_store_path='data/users.db')])
+asyncio.run(app.get('web.auth.users').create('admin', 'senha-...', scopes=['*']))
+"
+```
+
 ## Permissões por rota (declarativo, sem tocar no logos-web)
 
 Declare `auth`/`scopes` na própria rota — o handler fica limpo e a validação é
