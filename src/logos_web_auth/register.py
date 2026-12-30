@@ -7,6 +7,7 @@ from logos_cdi.abstract import AbstractReference
 from logos_cdi.references import Method, Reference
 from logos_web.abstract import AbstractRouteRegister, AbstractRouter
 from logos_web.register import YamlRouteRegister
+from logos_web_auth.errors import AuthError
 from logos_web_auth.references import ScopedMethod
 
 
@@ -115,6 +116,12 @@ class ScopedYamlRouteRegister(YamlRouteRegister):
                 return Method(resource, method)  # sem permissão: Method puro
             return ScopedMethod(resource, method, scopes=scopes,
                                 require_auth=True, login_path=login_path)
+        if require_auth:
+            # fail-closed (CWE-863): rota declaró auth/scopes mas o endpoint não é
+            # 'recurso:metodo' — um Reference puro ignoraria a permissão declarada
+            raise AuthError(
+                f"rota com auth/scopes precisa de endpoint 'recurso:metodo', veio {value!r}"
+            )
         return Reference(value)
 
     def define_routes(self, router: AbstractRouter) -> AbstractRouter:

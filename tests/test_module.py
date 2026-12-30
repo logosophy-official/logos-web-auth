@@ -99,3 +99,12 @@ def test_register_routes_can_be_disabled(secret_key):
         WebAuthModule(register_routes=False),
     ])
     assert not isinstance(app.get('web.router_register'), Register)
+
+
+def test_secure_cookies_default_true():
+    """Secure por padrão nos cookies (CWE-614): o default do módulo é True."""
+    import inspect
+
+    from logos_web_auth import WebAuthModule
+
+    assert inspect.signature(WebAuthModule.__init__).parameters['secure_cookies'].default is True

@@ -11,6 +11,7 @@ from logos_crypto.abstract import AbstractCsrfService
 from logos_web_auth.abstract import AbstractAuthService, AbstractSessionService, AbstractUser
 from logos_web_auth.errors import AuthError, RateLimitError, RequestTooLargeError
 from logos_web_auth.fingerprint import Fingerprinter
+from logos_web_auth.urls import safe_redirect_path
 
 
 class AuthController:
@@ -31,7 +32,7 @@ class AuthController:
                  user: Optional[AbstractUser], context: AbstractContext,
                  fingerprinter: Optional[Fingerprinter] = None,
                  csrf_enabled: bool = True, csrf_cookie: str = 'logos_csrf',
-                 csrf_scope: str = 'auth:login', secure: bool = False,
+                 csrf_scope: str = 'auth:login', secure: bool = True,
                  max_body_bytes: int = 16384) -> None:
         self._auth = auth
         self._csrf = csrf
@@ -59,8 +60,9 @@ class AuthController:
             try:
                 length = int(content_length)
             except ValueError:
-                length = -1
-            if length > self._max_body_bytes:
+                # CWE-400: Content-Length malformado não pode virar "sem limite"
+                raise RequestTooLargeError('content-length inválido')
+            if length < 0 or length > self._max_body_bytes:
                 raise RequestTooLargeError(f'body excede {self._max_body_bytes} bytes')
             return await request.body()
         parts: list[bytes] = []
@@ -126,19 +128,24 @@ class AuthController:
         username = str(payload.get('username') or '')
         password = str(payload.get('password') or '')
         fingerprint = self._fingerprinter.of(request)
-        # rate limit por IP real + username (UA não entra: seria spoofável)
-        rate_key = f'{self._fingerprinter.ip_of(request)}:{username.lower()}'
+        # rate limit por IP real + username (UA não entra: seria spoofável).
+        # O username vai como hash (CWE-20): delimitador ':' no username cru
+        # poderia colidir com o separador ip:username; hash também bound o tamanho.
+        import hashlib
+        user_hash = hashlib.sha256(username.lower().encode('utf-8')).hexdigest()[:16]
+        rate_key = f'{self._fingerprinter.ip_of(request)}:{user_hash}'
+        rate_ip = self._fingerprinter.ip_of(request)
         try:
-            user, token, grant = await self._auth.login(username, password, fingerprint, rate_key=rate_key)
+            user, token, grant = await self._auth.login(username, password, fingerprint, rate_key=rate_key, rate_ip=rate_ip)
         except RateLimitError as error:
             return JSONResponse({'error': str(error)}, status_code=429)
         except AuthError:
             return JSONResponse({'error': 'invalid_credentials'}, status_code=401)
         response = JSONResponse({'user': user.public_dict(), 'grant': grant})
         self._sessions.apply_cookie(response, token)
-        # fluxo SSO: se veio ?next=<path relativo>, volta pra lá após logar
-        next_path = request.query_params.get('next')
-        if next_path and next_path.startswith('/') and not next_path.startswith('//'):
+        # fluxo SSO: se veio ?next=<path relativo seguro>, volta pra lá após logar
+        next_path = safe_redirect_path(request.query_params.get('next'), default='')
+        if next_path:
             redirect = RedirectResponse(next_path, status_code=303)
             self._sessions.apply_cookie(redirect, token)
             return redirect

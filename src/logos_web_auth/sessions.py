@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 import hashlib
-import time
 import uuid
-from typing import Any, Mapping, Tuple
+from typing import Any, Mapping, Optional, Tuple
 
 from starlette.responses import Response
 
 from logos_crypto.abstract import AbstractEphemeralTokenService
-from logos_web_auth.abstract import AbstractSessionService, AbstractUser, AbstractUserStore
+from logos_web_auth.abstract import AbstractRevocationStore, AbstractSessionService, AbstractUser, AbstractUserStore
 from logos_web_auth.errors import AuthError
+from logos_web_auth.redis_store import InMemoryRevocationStore
 
 
 def _token_digest(token: str) -> str:
@@ -19,34 +19,29 @@ def _token_digest(token: str) -> str:
 
 class SessionService(AbstractSessionService):
     """Sessão stateless sobre o `crypto.ephemeral` do logos-crypto, com denylist
-    de revogação em memória.
+    de revogação em store dedicado (memória por processo por padrão; Redis
+    compartilhado quando `revocation_store` é um RedisRevocationStore).
 
     O cookie carrega um token AES-256-GCM com `sub`/`scopes`/`sid` no envelope
     cifrado; quando `bind_to_fingerprint` está ligado, o AAD é o fingerprint do
     request (IP+UA), então o token só vale no contexto que o recebeu. O logout
-    revoga o token (denylist de hash do token até o TTL da sessão) — a denylist
-    é em memória, vale por processo; produção multi-worker exige store
-    compartilhado (Redis/banco).
+    revoga o token (denylist de hash do token até o TTL da sessão).
     """
 
     def __init__(self, ephemeral: AbstractEphemeralTokenService, user_store: AbstractUserStore,
-                 cookie_name: str = 'logos_session', ttl: int = 8 * 3600, secure: bool = False,
-                 bind_to_fingerprint: bool = True) -> None:
+                 cookie_name: str = 'logos_session', ttl: int = 8 * 3600, secure: bool = True,
+                 bind_to_fingerprint: bool = True,
+                 revocation_store: Optional[AbstractRevocationStore] = None) -> None:
         self._ephemeral = ephemeral
         self._store = user_store
         self._cookie_name = cookie_name
         self._ttl = ttl
         self._secure = secure
         self._bind = bind_to_fingerprint
-        self._revoked: dict[str, float] = {}
+        self._revoked = revocation_store or InMemoryRevocationStore()
 
     def _aad(self, fingerprint: str) -> bytes:
         return fingerprint.encode('utf-8') if (self._bind and fingerprint) else b''
-
-    def _purge_revoked(self, now: float) -> None:
-        expired = [digest for digest, expires_at in self._revoked.items() if expires_at <= now]
-        for digest in expired:
-            del self._revoked[digest]
 
     async def create(self, user: AbstractUser, fingerprint: str = '') -> str:
         payload = {
@@ -61,22 +56,32 @@ class SessionService(AbstractSessionService):
         """Revoga o token: valida antes (só revogamos token íntegro) e entra na
         denylist até o fim do TTL da sessão."""
         await self._ephemeral.validate(token, aad=self._aad(fingerprint))
-        now = time.monotonic()
-        self._purge_revoked(now)
-        self._revoked[_token_digest(token)] = now + self._ttl
+        await self._revoked.revoke(_token_digest(token), self._ttl)
 
-    def is_revoked(self, token: str) -> bool:
-        now = time.monotonic()
-        self._purge_revoked(now)
-        return _token_digest(token) in self._revoked
+    async def revoke_any(self, token: str) -> None:
+        """Revoga o token na denylist pelo digest, sem validar AAD (CWE-613).
+
+        O logout é bearer: quem tem o cookie pode revogar. Validar o token aqui
+        não funciona quando o fingerprint do request divergiu do bound ao token
+        (AES-GCM falha no AAD) — e não é necessário: a denylist guarda só o
+        sha256 do token, então basta apresentar o cookie para revogar. O TTL
+        da entrada é o da sessão, então a denylist não acumula lixo.
+        """
+        # só denylista token com cara de token (tamanho plausível): cookie falso
+        # gigante não vira entrada na denylist (CWE-770)
+        if token and 16 <= len(token) <= 8192:
+            await self._revoked.revoke(_token_digest(token), self._ttl)
+
+    async def is_revoked(self, token: str) -> bool:
+        return await self._revoked.is_revoked(_token_digest(token))
 
     async def resolve(self, token: str, fingerprint: str = '') -> Tuple[Mapping[str, Any], AbstractUser]:
-        if self.is_revoked(token):
+        if await self.is_revoked(token):
             raise AuthError('sessão revogada')
         payload = await self._ephemeral.validate(token, aad=self._aad(fingerprint))
         user = await self._store.get_by_id(str(payload.get('sub', '')))
         if user is None:
-            raise AuthError('sessão não mapeia para nenhum usuário')
+            raise AuthError('sessão não mapea para nenhum usuário')
         if user.disabled:
             raise AuthError('usuário da sessão está desabilitado')
         return payload, user

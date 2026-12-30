@@ -11,6 +11,17 @@ from logos_web_auth.abstract import AbstractUser, AbstractUserStore
 from logos_web_auth.errors import AuthError
 from logos_web_auth.users import UserRecord
 
+def _harden_db_file(path: Path) -> None:
+    """chmod 0600 no arquivo principal e nos sidecars WAL/SHM (CWE-732):
+    `PRAGMA journal_mode=WAL` cria <db>-wal e <db>-shm com a permissão padrão
+    do processo — eles contêm páginas do banco (hashes, blind indexes)."""
+    for candidate in (path, Path(str(path) + '-wal'), Path(str(path) + '-shm')):
+        try:
+            candidate.chmod(0o600)
+        except OSError:
+            pass  # sidecar pode não existir ainda
+
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
@@ -18,6 +29,7 @@ CREATE TABLE IF NOT EXISTS users (
     username_record TEXT NOT NULL,
     email_blind TEXT NOT NULL DEFAULT '',
     email_record TEXT NOT NULL DEFAULT '',
+    email_verified INTEGER NOT NULL DEFAULT 0,
     password_hash TEXT NOT NULL,
     scopes TEXT NOT NULL,
     disabled INTEGER NOT NULL DEFAULT 0,
@@ -47,10 +59,12 @@ class SqliteUserStore(AbstractUserStore):
         self._conn.execute('PRAGMA journal_mode=WAL')
         with self._lock:
             self._conn.execute(_SCHEMA)
-        try:
-            self._path.chmod(0o600)
-        except OSError:
-            pass
+            try:
+                # migração de bancos existentes: coluna nova
+                self._conn.execute('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0')
+            except sqlite3.OperationalError:
+                pass  # coluna já existe
+        _harden_db_file(self._path)
 
     def _credential_id(self, user_id: str) -> str:
         return f'user:{user_id}'
@@ -62,7 +76,7 @@ class SqliteUserStore(AbstractUserStore):
         blind = self._vault.blind_index(username)
         with self._lock:
             row = self._conn.execute(
-                'SELECT id, username_record, email_record, password_hash, scopes, disabled, created_at'
+                'SELECT id, username_record, email_record, email_verified, password_hash, scopes, disabled, created_at'
                 ' FROM users WHERE username_blind = ?',
                 (blind,),
             ).fetchone()
@@ -73,7 +87,7 @@ class SqliteUserStore(AbstractUserStore):
     async def get_by_id(self, user_id: str) -> Optional[AbstractUser]:
         with self._lock:
             row = self._conn.execute(
-                'SELECT id, username_record, email_record, password_hash, scopes, disabled, created_at'
+                'SELECT id, username_record, email_record, email_verified, password_hash, scopes, disabled, created_at'
                 ' FROM users WHERE id = ?',
                 (user_id,),
             ).fetchone()
@@ -82,7 +96,7 @@ class SqliteUserStore(AbstractUserStore):
         return await self._row_to_user(row)
 
     async def _row_to_user(self, row) -> AbstractUser:
-        user_id, record_json, email_record_json, password_hash, scopes_json, disabled, created_at = row
+        user_id, record_json, email_record_json, email_verified, password_hash, scopes_json, disabled, created_at = row
         record = json.loads(record_json)
         username = (await self._vault.open(
             self._credential_id(user_id), record, aad=self._aad(user_id),
@@ -96,6 +110,7 @@ class SqliteUserStore(AbstractUserStore):
             id=user_id,
             username=username,
             email=email,
+            email_verified=bool(email_verified),
             password_hash=password_hash,
             scopes=tuple(json.loads(scopes_json)),
             disabled=bool(disabled),
@@ -123,15 +138,15 @@ class SqliteUserStore(AbstractUserStore):
             self._conn.execute('BEGIN IMMEDIATE')
             try:
                 self._conn.execute(
-                    'INSERT INTO users (id, username_blind, username_record, email_blind, email_record, password_hash, scopes, disabled, created_at)'
-                    ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                    'INSERT INTO users (id, username_blind, username_record, email_blind, email_record, email_verified, password_hash, scopes, disabled, created_at)'
+                    ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
                     ' ON CONFLICT(id) DO UPDATE SET'
                     ' username_blind=excluded.username_blind, username_record=excluded.username_record,'
-                    ' email_blind=excluded.email_blind, email_record=excluded.email_record,'
+                    ' email_blind=excluded.email_blind, email_record=excluded.email_record, email_verified=excluded.email_verified,'
                     ' password_hash=excluded.password_hash, scopes=excluded.scopes,'
                     ' disabled=excluded.disabled, created_at=excluded.created_at',
                     (
-                        user.id, blind, json.dumps(record), email_blind, email_record, user.password_hash,
+                        user.id, blind, json.dumps(record), email_blind, email_record, int(user.email_verified), user.password_hash,
                         json.dumps(list(user.scopes)), int(user.disabled), user.created_at,
                     ),
                 )
@@ -144,7 +159,7 @@ class SqliteUserStore(AbstractUserStore):
     async def list_all(self) -> list[AbstractUser]:
         with self._lock:
             rows = self._conn.execute(
-                'SELECT id, username_record, email_record, password_hash, scopes, disabled, created_at FROM users'
+                'SELECT id, username_record, email_record, email_verified, password_hash, scopes, disabled, created_at FROM users'
             ).fetchall()
         return [await self._row_to_user(row) for row in rows]
 

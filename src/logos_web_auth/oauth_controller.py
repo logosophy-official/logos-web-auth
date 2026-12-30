@@ -3,7 +3,7 @@ from __future__ import annotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from logos_web_auth.errors import AuthError
+from logos_web_auth.errors import AuthError, RateLimitError
 from logos_web_auth.oauth import OAuthService
 
 
@@ -23,11 +23,15 @@ class OAuthController:
     async def login(self, request: Request) -> Response:
         try:
             return await self._service.start(self._provider_of(request), request)
+        except RateLimitError as error:
+            return JSONResponse({'error': str(error)}, status_code=429)
         except AuthError as error:
             return JSONResponse({'error': str(error)}, status_code=404 if 'desconhecido' in str(error) else 400)
 
     async def callback(self, request: Request) -> Response:
         try:
             return await self._service.callback(self._provider_of(request), request)
+        except RateLimitError as error:
+            return JSONResponse({'error': str(error)}, status_code=429)
         except AuthError as error:
             return JSONResponse({'error': str(error)}, status_code=401)

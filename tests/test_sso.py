@@ -33,6 +33,7 @@ def signing_key_der():
 
 def make_app(secret_key, **kwargs):
     kwargs.setdefault('oauth_clients', {'app1': CLIENT})
+    kwargs.setdefault('secure_cookies', False)  # AsgiClient sobre http
     return Application(modules=[
         CryptoModule(secret_key=secret_key, signing_key=signing_key_der()),
         WebModule(middlewares=['web.middleware.exception', 'web.middleware.auth'], debug=True),
@@ -122,7 +123,7 @@ def test_fluxo_sso_completo(sso):
     assert info['sub'] == claims['sub']
     assert info['preferred_username'] == 'alice'
     assert info['email'] == 'alice@example.com'
-    assert info['email_verified'] is True
+    assert info['email_verified'] is False  # usuário local: email não verificado por provedor
 
 
 def test_redirect_uri_fora_da_allowlist_400(sso):
@@ -229,3 +230,50 @@ def test_sem_signing_key_omite_id_token(secret_key):
     body = r.json()
     assert body['access_token']
     assert 'id_token' not in body  # sem signing_key: modo access-only
+
+
+def test_token_sem_redirect_uri_400(sso):
+    """RFC 6749 §4.1.3: redirect_uri usado no authorize é obrigatório e idêntico na troca."""
+    code, verifier = get_code(sso)
+    r = sso['client'].post_form('/oauth/token', {
+        'grant_type': 'authorization_code', 'code': code,
+        'client_id': 'app1', 'client_secret': 'sso-secret-1', 'code_verifier': verifier,
+    })
+    assert r.status_code == 400
+    assert r.json()['error'] == 'invalid_grant'
+
+
+def test_token_redirect_uri_divergente_400(sso):
+    code, verifier = get_code(sso)
+    r = exchange(sso, code, verifier, redirect_uri='https://app1.example/outro')
+    assert r.status_code == 400
+    assert r.json()['error'] == 'invalid_grant'
+
+
+def test_token_endpoint_rate_limited_429(secret_key):
+    """POST /oauth/token tem rate limit por IP (CWE-307: sem brute force de secret/code)."""
+    app = make_app(secret_key, max_login_attempts=2, login_window_seconds=900)
+    asyncio.run(app.get('web.auth.users').create('alice', 'senha-segura-123'))
+    client = AsgiClient(app.get('web.server'))
+    codes = []
+    for _ in range(3):
+        r = client.post_form('/oauth/token', {'grant_type': 'authorization_code', 'code': 'x',
+                                              'client_id': 'app1', 'client_secret': 'errado'})
+        codes.append(r.status_code)
+    assert codes == [401, 401, 429]
+
+
+def test_userinfo_email_verified_somente_se_verificado(sso):
+    """userinfo não afirma email_verified=True para email não verificado (CWE-345)."""
+    client = do_login(sso)  # alice criada com email, sem vínculo OAuth verificado
+    query, verifier = authorize_query()
+    r = client.get('/oauth/authorize', query=query)
+    code = parse_qs(urlparse(r.headers['location']).query)['code'][0]
+    r = client.post_form('/oauth/token', {
+        'grant_type': 'authorization_code', 'code': code, 'redirect_uri': 'https://app1.example/cb',
+        'client_id': 'app1', 'client_secret': 'sso-secret-1', 'code_verifier': verifier,
+    })
+    access = r.json()['access_token']
+    info = client.request('GET', '/oauth/userinfo', headers={'authorization': f'Bearer {access}'}).json()
+    assert info['email'] == 'alice@example.com'
+    assert info['email_verified'] is False  # criado local, sem vínculo verificado

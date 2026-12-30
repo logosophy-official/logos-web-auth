@@ -25,6 +25,8 @@ PROVIDER = {
 
 def make_app(secret_key, **kwargs):
     kwargs.setdefault('oauth_providers', {'fake': PROVIDER})
+    kwargs.setdefault('secure_cookies', False)  # AsgiClient sobre http
+    kwargs.setdefault('base_url', 'http://testserver')  # redirect_uri OAuth derivado do base_url, não do Host
     return Application(modules=[
         CryptoModule(secret_key=secret_key),
         WebModule(middlewares=['web.middleware.exception', 'web.middleware.auth'], debug=True),
@@ -132,15 +134,32 @@ def test_callback_email_nao_verificado_sem_vinculo_401(client, monkeypatch):
     assert do_callback(client, state).status_code == 401
 
 
-def test_callback_vincula_por_email_existente(client, oauth_app, monkeypatch):
-    asyncio.run(oauth_app.get('web.auth.users').create('bob@example.com', 'senha-bob-123', scopes=['profile:read']))
+def test_callback_nao_vincula_por_username_email_pre_hijacking_bloqueado(client, oauth_app, monkeypatch):
+    """CWE-706: username não aceita mais '@', então o vínculo por email via
+    get_by_username(email) nunca encontra conta local — um atacante não
+    consegue pré-registrar 'vitima@example.com' e sequestrar o login OAuth."""
+    asyncio.run(oauth_app.get('web.auth.users').create('bob', 'senha-bob-123', scopes=['profile:read']))
     fake_http(monkeypatch, userinfo={'sub': 's-2', 'email': 'bob@example.com', 'email_verified': True})
     state, _ = start_flow(client)
     assert do_callback(client, state).status_code == 303
     me = client.get('/auth/me')
-    assert me.json()['user']['username'] == 'bob@example.com'
+    assert me.json()['user']['username'] != 'bob'
+    assert me.json()['user']['username'].startswith('bob')
     identities = oauth_app.get('web.auth.oauth.identities')
     assert asyncio.run(identities.get_user_id('fake', 's-2')) is not None
+
+
+def test_callback_vincula_por_email_quando_ha_vinculo_previo(client, oauth_app, monkeypatch):
+    """Vínculo por email verificado só ocorre via identities store (vínculo já
+    existente), nunca via username local."""
+    user = asyncio.run(oauth_app.get('web.auth.users').create('bob', 'senha-bob-123', scopes=['profile:read']))
+    identities = oauth_app.get('web.auth.oauth.identities')
+    asyncio.run(identities.link('fake', 's-9', 'bob@example.com', user.id))
+    fake_http(monkeypatch, userinfo={'sub': 's-9', 'email': 'bob@example.com', 'email_verified': True})
+    state, _ = start_flow(client)
+    assert do_callback(client, state).status_code == 303
+    me = client.get('/auth/me')
+    assert me.json()['user']['username'] == 'bob'
 
 
 def test_next_open_redirect_bloqueado(client, monkeypatch):
@@ -207,3 +226,41 @@ def test_sem_client_secret_falha_explicito(secret_key, monkeypatch):
     app = make_app(secret_key, oauth_providers={'fake': cfg})
     with pytest.raises(AuthError, match='client_secret'):
         app.get('web.auth.oauth')  # monta os providers -> valida o secret
+
+
+def test_next_backslash_bloqueado_no_callback(client, monkeypatch):
+    """next=/\\evil.example no fluxo OAuth cai no default '/' (CWE-601)."""
+    fake_http(monkeypatch)
+    state, _ = start_flow(client, next_path='/\\evil.example')
+    response = do_callback(client, state)
+    assert response.status_code == 303
+    assert response.headers['location'] == '/'
+
+
+def test_callback_vinculo_email_case_diferente_via_identities(oauth_app, monkeypatch):
+    """Vínculo por email é case-fold canônico (CWE-178) via blind index do
+    identities store — 'BOB@EXAMPLE.COM' encontra vínculo de 'bob@example.com'."""
+    user = asyncio.run(oauth_app.get('web.auth.users').create('bob', 'senha-bob-123'))
+    identities = oauth_app.get('web.auth.oauth.identities')
+    asyncio.run(identities.link('fake', 's-7', 'bob@example.com', user.id))
+    fake_http(monkeypatch, userinfo={'sub': 's-7', 'email': 'BOB@EXAMPLE.COM', 'email_verified': True})
+    client = AsgiClient(oauth_app.get('web.server'))
+    state, _ = start_flow(client)
+    assert do_callback(client, state).status_code == 303
+    me = client.get('/auth/me')
+    assert me.json()['user']['username'] == 'bob'
+
+
+def test_vinculo_por_email_verificado_marca_email_verified(oauth_app, monkeypatch):
+    """Vínculo OAuth por email verificado marca o usuário como verificado (CWE-345)."""
+    user = asyncio.run(oauth_app.get('web.auth.users').create('bob', 'senha-bob-123'))
+    identities = oauth_app.get('web.auth.oauth.identities')
+    # vínculo só por EMAIL (subject outro): o callback com sub 's-8' cai no
+    # ramo find_by_email, vincula e marca email_verified
+    asyncio.run(identities.link('fake', 's-outro', 'bob@example.com', user.id))
+    fake_http(monkeypatch, userinfo={'sub': 's-8', 'email': 'bob@example.com', 'email_verified': True})
+    client = AsgiClient(oauth_app.get('web.server'))
+    state, _ = start_flow(client)
+    assert do_callback(client, state).status_code == 303
+    user2 = asyncio.run(oauth_app.get('web.auth.user_store').get_by_username('bob'))
+    assert user2.email_verified is True

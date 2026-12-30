@@ -56,7 +56,7 @@ def make_web_app(secret_key, middlewares, auth_module=None, extra_modules=()):
     return Application(modules=[
         CryptoModule(secret_key=secret_key),
         WebModule(middlewares=middlewares, debug=True),
-        auth_module or WebAuthModule(),
+        auth_module or WebAuthModule(secure_cookies=False),  # TestClient sobre http
         *extra_modules,
     ])
 
@@ -198,7 +198,7 @@ def test_login_rate_limited_returns_429(secret_key):
     app = make_web_app(
         secret_key,
         middlewares=['web.middleware.exception', 'web.middleware.auth'],
-        auth_module=WebAuthModule(max_login_attempts=3, login_window_seconds=900),
+        auth_module=WebAuthModule(max_login_attempts=3, login_window_seconds=900, secure_cookies=False),
     )
     users = app.get('web.auth.users')
     asyncio.run(users.create('alice', 'senha-segura-123', scopes=['profile:read']))
@@ -230,7 +230,7 @@ def test_rate_limit_not_reset_by_changing_user_agent(secret_key):
     app = make_web_app(
         secret_key,
         middlewares=['web.middleware.exception', 'web.middleware.auth'],
-        auth_module=WebAuthModule(max_login_attempts=3, login_window_seconds=900),
+        auth_module=WebAuthModule(max_login_attempts=3, login_window_seconds=900, secure_cookies=False),
     )
     users = app.get('web.auth.users')
     asyncio.run(users.create('alice', 'senha-segura-123', scopes=['profile:read']))
@@ -303,3 +303,28 @@ def test_required_middleware_keeps_login_public(required_client):
 def test_required_middleware_401_on_anonymous_post(required_client):
     response = required_client.post('/auth/logout', data={})
     assert response.status_code == 401
+
+
+def test_login_next_seguro_redireciona_303(client):
+    csrf = client.get('/auth/login').json()['csrf_token']
+    r = client.post('/auth/login?next=/painel', follow_redirects=False,
+                  data={'username': 'alice', 'password': 'senha-segura-123', 'csrf_token': csrf})
+    assert r.status_code == 303
+    assert r.headers['location'] == '/painel'
+
+
+def test_login_next_backslash_nao_redireciona(client):
+    """next=/\\evil.example não pode virar open redirect (CWE-601)."""
+    csrf = client.get('/auth/login').json()['csrf_token']
+    r = client.post('/auth/login?next=/\\evil.example', follow_redirects=False,
+                    data={'username': 'alice', 'password': 'senha-segura-123', 'csrf_token': csrf})
+    assert r.status_code == 200
+    assert 'location' not in r.headers
+
+
+def test_login_next_protocol_relative_nao_redireciona(client):
+    csrf = client.get('/auth/login').json()['csrf_token']
+    r = client.post('/auth/login?next=//evil.example', follow_redirects=False,
+                    data={'username': 'alice', 'password': 'senha-segura-123', 'csrf_token': csrf})
+    assert r.status_code == 200
+    assert 'location' not in r.headers

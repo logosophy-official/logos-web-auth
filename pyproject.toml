@@ -21,6 +21,9 @@ dependencies = [
     "starlette>=1.10.0",
 ]
 
+[project.optional-dependencies]
+redis = ["redis>=5.0.0"]
+
 [project.urls]
 Repository = "https://github.com/logosophy/logos-web-auth"
 
@@ -53,6 +56,7 @@ dev = [
     "httpx2",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.0.0",
+    "twine==7.0.0",  # publish no CI: entra no uv.lock (hash-pinado), não via `uv tool install`
 ]
 
 [tool.pytest.ini_options]

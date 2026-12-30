@@ -30,7 +30,7 @@ async def test_authenticate_disabled_user(app, seeded_user):
     store = app.get('web.auth.user_store')
     await store.save(seeded_user.with_changes(disabled=True))
     service = app.get('web.auth.service')
-    with pytest.raises(AuthError, match='desabilitado'):
+    with pytest.raises(AuthError, match='credenciais inválidas'):
         await service.authenticate('alice', 'senha-segura-123')
 
 
@@ -174,3 +174,12 @@ def test_resolve_request_is_async_safe():
 
     assert inspect.iscoroutinefunction(AbstractAuthService.resolve_request)
     assert inspect.iscoroutinefunction(AbstractAuthService.login)
+
+
+async def test_disabled_user_responde_credenciais_invalidas(app, seeded_user):
+    """Usuário desabilitado não vaza por mensagem nem por timing (CWE-208)."""
+    store = app.get('web.auth.user_store')
+    await store.save(seeded_user.with_changes(disabled=True))
+    service = app.get('web.auth.service')
+    with pytest.raises(AuthError, match='credenciais inválidas'):
+        await service.login('alice', 'senha-segura-123', fingerprint='fp')

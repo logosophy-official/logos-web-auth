@@ -11,6 +11,7 @@ from typing import Optional, Union
 from logos_crypto.abstract import AbstractVault
 from logos_web_auth.abstract import AbstractOAuthIdentityStore
 from logos_web_auth.errors import AuthError
+from logos_web_auth.users import normalize_email
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS oauth_identities (
@@ -36,12 +37,12 @@ class MemoryOAuthIdentityStore(AbstractOAuthIdentityStore):
         return self._by_subject.get((provider, subject))
 
     async def find_by_email(self, email: str) -> Optional[str]:
-        return self._by_email.get(email.lower())
+        return self._by_email.get(normalize_email(email))
 
     async def link(self, provider: str, subject: str, email: Optional[str], user_id: str) -> None:
         self._by_subject[(provider, subject)] = user_id
         if email:
-            self._by_email[email.lower()] = user_id
+            self._by_email[normalize_email(email)] = user_id
 
 
 class SqliteOAuthIdentityStore(AbstractOAuthIdentityStore):
@@ -58,10 +59,8 @@ class SqliteOAuthIdentityStore(AbstractOAuthIdentityStore):
         self._conn.execute('PRAGMA journal_mode=WAL')
         with self._lock:
             self._conn.execute(_SCHEMA)
-        try:
-            self._path.chmod(0o600)
-        except OSError:
-            pass
+        from logos_web_auth.store import _harden_db_file
+        _harden_db_file(self._path)
 
     def _aad(self, provider: str, subject: str) -> bytes:
         return f'oauth:{provider}:{subject}'.encode('utf-8')
@@ -75,7 +74,7 @@ class SqliteOAuthIdentityStore(AbstractOAuthIdentityStore):
         return row[0] if row else None
 
     async def find_by_email(self, email: str) -> Optional[str]:
-        blind = self._vault.blind_index(email.lower())
+        blind = self._vault.blind_index(normalize_email(email))
         with self._lock:
             row = self._conn.execute(
                 'SELECT user_id FROM oauth_identities WHERE email_blind = ?', (blind,),
@@ -83,11 +82,12 @@ class SqliteOAuthIdentityStore(AbstractOAuthIdentityStore):
         return row[0] if row else None
 
     async def link(self, provider: str, subject: str, email: Optional[str], user_id: str) -> None:
-        email_blind = self._vault.blind_index(email.lower()) if email else ''
+        normalized = normalize_email(email) if email else ''
+        email_blind = self._vault.blind_index(normalized) if normalized else ''
         email_record = ''
-        if email:
+        if normalized:
             sealed = await self._vault.seal(
-                f'oauth:{provider}:{subject}', email.lower().encode('utf-8'), aad=self._aad(provider, subject),
+                f'oauth:{provider}:{subject}', normalized.encode('utf-8'), aad=self._aad(provider, subject),
             )
             email_record = json.dumps(sealed)
         with self._lock:

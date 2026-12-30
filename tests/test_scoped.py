@@ -209,7 +209,7 @@ def build_app(secret_key, routes_file, login_path=None):
     return Application(modules=[
         CryptoModule(secret_key=secret_key),
         WebModule(middlewares=['web.middleware.exception', 'web.middleware.auth'], debug=True),
-        WebAuthModule(register_routes=False),
+        WebAuthModule(register_routes=False, secure_cookies=False),  # TestClient sobre http
         ScopedModule(),
     ])
 
@@ -288,3 +288,19 @@ def test_e2e_anonimo_get_redireciona_pro_login(scoped_redirect):
     assert response.headers['location'] == '/auth/login'
     response = scoped_redirect['client'].post('/perfil')
     assert response.status_code == 401
+
+
+def test_yaml_auth_sem_dois_pontos_falha_fechado(secret_key, tmp_path):
+    """Rota com auth/scopes e endpoint sem ':' é erro de config (fail-closed, CWE-863)."""
+    import pytest
+
+    from logos_web_auth.errors import AuthError
+
+    routes = tmp_path / 'routes.yml'
+    routes.write_text(
+        'routes:\n  admin:\n    path: /admin\n    endpoint: meu.ep\n    auth: true\n',
+        encoding='utf-8',
+    )
+    app = build_app(secret_key, routes)
+    with pytest.raises(AuthError):
+        app.get('web.server')  # montar o router dispara o parse do YAML

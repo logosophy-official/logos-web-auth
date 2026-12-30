@@ -13,8 +13,12 @@ from starlette.responses import JSONResponse, RedirectResponse, Response
 
 from logos_crypto.abstract import AbstractEphemeralTokenService, AbstractTokenFactory
 from logos_crypto.errors import CryptoError
-from logos_web_auth.abstract import AbstractAuthService, AbstractUserStore
-from logos_web_auth.errors import AuthError, RequestTooLargeError
+from logos_web_auth.abstract import AbstractAuthService, AbstractSingleUseStore, AbstractUserStore
+from logos_web_auth.errors import AuthError, RateLimitError, RequestTooLargeError
+from logos_web_auth.fingerprint import Fingerprinter
+from logos_web_auth.abstract import AbstractRateLimiter as RateLimiter
+from logos_web_auth.redis_store import InMemorySingleUseStore
+from logos_web_auth.urls import safe_redirect_path
 
 
 def _b64url(data: bytes) -> str:
@@ -54,7 +58,10 @@ class SsoService:
     def __init__(self, context: Any, auth: AbstractAuthService, user_store: AbstractUserStore,
                  ephemeral: AbstractEphemeralTokenService, token_factory: AbstractTokenFactory,
                  prefix: str = '/oauth', issuer: str = '', code_ttl: int = 60, access_ttl: int = 3600,
-                 login_path: str = '/auth/login', max_body_bytes: int = 16384) -> None:
+                 login_path: str = '/auth/login', max_body_bytes: int = 16384,
+                 limiter: Optional[RateLimiter] = None,
+                 fingerprinter: Optional[Fingerprinter] = None,
+                 single_use: Optional[AbstractSingleUseStore] = None) -> None:
         group = context.get('web.auth.sso.client')  # Group lazy: client_id -> Reference
         self._clients = {name: context.get(f'web.auth.sso.client:{name}') for name in group}
         self._auth = auth
@@ -67,7 +74,10 @@ class SsoService:
         self._access_ttl = access_ttl
         self._login_path = login_path
         self._max_body_bytes = max_body_bytes
-        self._used_codes: dict[str, float] = {}
+        self._limiter = limiter
+        self._fingerprinter = fingerprinter or Fingerprinter()
+        # single-use do authorization code: compartilhado entre workers com Redis (CWE-367)
+        self._single_use = single_use or InMemorySingleUseStore()
 
     def client(self, client_id: str) -> SsoClient:
         client = self._clients.get(client_id)
@@ -76,11 +86,21 @@ class SsoService:
         return client
 
     def _safe_next(self, value: Optional[str]) -> Optional[str]:
-        if value and value.startswith('/') and not value.startswith('//'):
-            return value
-        return None
+        """Só path relativo seguro (anti open redirect, CWE-601)."""
+        safe = safe_redirect_path(value, default='')
+        return safe or None
 
     async def authorize(self, request: Request) -> Response:
+        if self._limiter is not None:
+            # rate limit por IP no endpoint público de authorize (CWE-307)
+            await self._limiter.hit(f'sso:auth:{self._fingerprinter.ip_of(request)}')
+        # CWE-352: authorize é GET autenticado por cookie (SameSite=Lax envia em
+        # navegação top-level) — um link cross-site injetaria um authorization
+        # code na conta do atacante. Browsers modernos mandam Sec-Fetch-Site;
+        # cross-site aqui é code injection, então bloqueamos.
+        fetch_site = request.headers.get('sec-fetch-site', '')
+        if fetch_site == 'cross-site':
+            return JSONResponse({'error': 'invalid_request', 'error_description': 'authorize cross-site bloqueado'}, status_code=400)
         query = request.query_params
         client = self.client(query.get('client_id') or '')
         redirect_uri = query.get('redirect_uri') or ''
@@ -125,8 +145,10 @@ class SsoService:
             try:
                 length = int(content_length)
             except ValueError:
-                length = -1
-            if length > self._max_body_bytes:
+                # CWE-400: Content-Length malformado não pode virar "sem limite" —
+                # reject 400 (request malformada) em vez de ler o body inteiro
+                raise RequestTooLargeError('content-length inválido')
+            if length < 0 or length > self._max_body_bytes:
                 raise RequestTooLargeError(f'body excede {self._max_body_bytes} bytes')
             raw = (await request.body()).decode('utf-8')
         else:
@@ -142,6 +164,9 @@ class SsoService:
 
     async def token(self, request: Request) -> Response:
         try:
+            if self._limiter is not None:
+                # rate limit por IP no endpoint público de troca de code (CWE-307)
+                await self._limiter.attempt(f'sso:token:{self._fingerprinter.ip_of(request)}')
             form = await self._read_form(request)
             client = self.client(form.get('client_id') or '')
             if not hmac.compare_digest(form.get('client_secret') or '', client.client_secret):
@@ -150,23 +175,23 @@ class SsoService:
                 return JSONResponse({'error': 'unsupported_grant_type'}, status_code=400)
             code = form.get('code') or ''
             digest = hashlib.sha256(code.encode('utf-8')).hexdigest()
-            now = time.monotonic()
-            self._used_codes = {d: exp for d, exp in self._used_codes.items() if exp > now}
-            if digest in self._used_codes:
+            # marca como usado atomicamente ANTES de qualquer await (CWE-367);
+            # com Redis o store é compartilhado, então replay não passa em nenhum worker
+            if not await self._single_use.mark_used(digest, self._code_ttl):
                 return JSONResponse({'error': 'invalid_grant', 'error_description': 'code já utilizado'}, status_code=400)
             try:
                 payload = await self._ephemeral.validate(code)
             except CryptoError:
                 return JSONResponse({'error': 'invalid_grant'}, status_code=400)
-            self._used_codes[digest] = now + self._code_ttl
             if payload.get('kind') != 'sso_code' or payload.get('client_id') != client.client_id:
                 return JSONResponse({'error': 'invalid_grant'}, status_code=400)
-            if form.get('redirect_uri') and form.get('redirect_uri') != payload.get('redirect_uri'):
+            # RFC 6749 §4.1.3: redirect_uri usado no authorize é obrigatório e idêntico na troca
+            if form.get('redirect_uri') != payload.get('redirect_uri'):
                 return JSONResponse({'error': 'invalid_grant', 'error_description': 'redirect_uri não confere'}, status_code=400)
             challenge = payload.get('challenge') or ''
             verifier = form.get('code_verifier') or ''
             if challenge:
-                if not verifier or _b64url(hashlib.sha256(verifier.encode('ascii')).digest()) != challenge:
+                if not verifier or not hmac.compare_digest(_b64url(hashlib.sha256(verifier.encode('ascii')).digest()), challenge):
                     return JSONResponse({'error': 'invalid_grant', 'error_description': 'PKCE falhou'}, status_code=400)
             elif payload.get('require_pkce'):
                 return JSONResponse({'error': 'invalid_grant', 'error_description': 'PKCE obrigatório'}, status_code=400)
@@ -195,13 +220,20 @@ class SsoService:
             }
             if id_token:
                 response['id_token'] = id_token
+            if self._limiter is not None:
+                await self._limiter.release(f'sso:token:{self._fingerprinter.ip_of(request)}')
             return JSONResponse(response)
         except RequestTooLargeError as error:
             return JSONResponse({'error': 'invalid_request', 'error_description': str(error)}, status_code=413)
+        except RateLimitError as error:
+            return JSONResponse({'error': 'temporarily_unavailable', 'error_description': str(error)}, status_code=429)
         except AuthError as error:
             return JSONResponse({'error': 'invalid_request', 'error_description': str(error)}, status_code=400)
 
     async def userinfo(self, request: Request) -> Response:
+        if self._limiter is not None:
+            # rate limit por IP no endpoint público de userinfo (CWE-307)
+            await self._limiter.hit(f'sso:ui:{self._fingerprinter.ip_of(request)}')
         header = request.headers.get('authorization') or ''
         if not header.startswith('Bearer '):
             return JSONResponse({'error': 'invalid_token'}, status_code=401)
@@ -220,5 +252,7 @@ class SsoService:
             claims['preferred_username'] = user.username
         if 'email' in scope and user.email:
             claims['email'] = user.email
-            claims['email_verified'] = True
+            # só afirma verificado se o email foi confirmado por provedor externo
+            # (vínculo OAuth) — nunca hardcoded (CWE-345)
+            claims['email_verified'] = bool(user.email_verified)
         return JSONResponse(claims)

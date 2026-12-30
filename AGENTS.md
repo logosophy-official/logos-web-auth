@@ -24,21 +24,29 @@ arquivo antes de alterar o projeto.
 - Recursos nomeados por prefixo: `web.auth.*`, `web.middleware.auth*`.
 - `main.py` na raiz expõe `app = Application(...)` para testes locais com
   `LOGOS_APP_URL=main:app` e para rodar o servidor
-  (`uv run logos server:run`, que sobe `logos_web.asgi:app`).
+  (`uv run logos server:run`, que sobe `logos_web.asgi:app`) — **exige**
+  `LOGOS_SECRET_KEY` (hex 32 bytes); sem ela o servidor não sobe (fail-closed).
 
 ## Camadas de segurança (todas delegadas ao logos-crypto)
 
 | Camada | Recurso do logos-crypto | Uso no logos-web-auth |
 |---|---|---|
 | Hash de senhas | `crypto.hasher_type:<tipo>` (scrypt padrão) | `web.auth.hasher` instancia a classe do group; `web.auth.users` usa para criar usuários |
-| Sessão stateless | `crypto.ephemeral` (AES-256-GCM, exp/jti no envelope) | `web.auth.sessions`: cookie `logos_session`, AAD = fingerprint do request (IP+UA), denylist de revogação em memória no logout |
+| Sessão stateless | `crypto.ephemeral` (AES-256-GCM, exp/jti no envelope) | `web.auth.sessions`: cookie `logos_session`, AAD = fingerprint do request (IP+UA), denylist de revogação via `AbstractRevocationStore` (InMemory por padrão; RedisRevocationStore com `redis_url` — compartilhada entre workers) |
 | CSRF | `crypto.csrf` (signed double-submit) | `web.auth.controller` protege POST login/logout (cookie + campo/header, HMAC + janela temporal, escopo amarrado ao fingerprint) |
 | Autorização fina | `crypto.grants` (AAD = fingerprint, escopo por pedido) | `web.auth.service.login` emite grant efêmero com os escopos do usuário; `web.auth.authorizer` valida escopos da sessão |
-| Rate limit | — (janela em memória por chave) | `web.auth.rate_limiter`: falhas de login por `IP:username` (rate_key — nunca o fingerprint, que inclui UA spoofável) → 429; só falhas contam |
-| Fingerprint | — | `web.auth.fingerprinter`: sha256(`ip|user-agent`); `trusted_proxies` (IPs/CIDRs) habilita `X-Forwarded-For` só de proxy confiável |
+| Rate limit | — (janela em memória por chave; Redis com `redis_url`) | `web.auth.rate_limiter`: `attempt` reserva atomicamente antes do trabalho caro (concorrentes não furam o limite) e devolve um id de reserva para `release(key, reservation)`; chave `IP:username` (rate_key) → 429; em memória: purge por janela e teto de chaves; com Redis: ZSET + Lua atômico + EXPIRE (global entre workers) |
+| Fingerprint | — | `web.auth.fingerprinter`: sha256(`ip|user-agent`); `trusted_proxies` (IPs/CIDRs) habilita `X-Forwarded-For` só de proxy confiável — e usa o **rightmost-untrusted** (descarta proxies da direita; o leftmost é spoofável) |
 
 ## Recursos registrados pelo WebAuthModule
 
+- `redis_url` (parâmetro do módulo ou env `LOGOS_REDIS_URL`): quando configurado,
+  registra `web.auth.redis` (cliente async), `web.auth.rate_limiter` como
+  `RedisRateLimiter` (ZSET + Lua atômico, global entre workers) e
+  `web.auth.revocation_store` como `RedisRevocationStore` (SETEX com TTL),
+  injetado no `web.auth.sessions`. Requer o extra `redis` (`uv add logos-web-auth[redis]`);
+  sem o pacote instalado e com `redis_url` set, falha explícita (fail-closed).
+  Sem `redis_url`, tudo continua em memória (retrocompatível).
 - `web.auth.user_store` — padrão `MemoryUserStore`; com
   `WebAuthModule(user_store_path='data/users.db')` vira `SqliteUserStore`
   (`store.py`): SQLite WAL + `BEGIN IMMEDIATE` + lock, permissão 0600, username
@@ -117,11 +125,13 @@ Para ativar no servidor: `WebModule(middlewares=[..., 'web.middleware.auth'])`.
   fail-closed: sem `web.middleware.auth` na cadeia, `web.auth.user` não existe
   e a rota responde 401. Hierarquia de escopos só por `.` (ponto).
 - Segurança de entrada/saída: nada de segredo em log; cookie de sessão sempre
-  `HttpOnly` + `SameSite=Lax`; CSRF por cookie não-HttpOnly (double-submit)
-  comparado em tempo constante e com escopo amarrado ao fingerprint; body de
-  login limitado (`max_body_bytes` → 413); falhas de login limitadas por
-  `fingerprint:username` (429); logout revoga o token no servidor (denylist de
-  hash do token, em memória por processo).
+  `HttpOnly` + `SameSite=Lax` + `Secure` por padrão (`secure_cookies=True`); CSRF por cookie não-HttpOnly (double-submit)
+  comparado em tempo constante e com escopo amarrado ao fingerprint; redirects
+  pós-login passam por `urls.safe_redirect_path` (bloqueia `//`, `/\` e
+  caracteres de controle — anti open redirect); body de login limitado
+  (`max_body_bytes` → 413); rate limit atômico por `IP:username` (429); logout
+  revoga o token no servidor (denylist de hash do token, em memória por
+  processo).
 
 ## Comandos úteis
 

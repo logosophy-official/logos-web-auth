@@ -39,7 +39,7 @@ def web_app(secret_key):
     return Application(modules=[
         CryptoModule(secret_key=secret_key),
         WebModule(middlewares=['web.middleware.exception', 'web.middleware.auth'], debug=True),
-        WebAuthModule(),
+        WebAuthModule(secure_cookies=False),  # TestClient roda sobre http://testserver
     ])
 
 

@@ -85,3 +85,23 @@ async def test_memory_store_isolated_instances():
     user = UserRecord(id='u1', username='alice', password_hash='x')
     await a.save(user)
     assert await b.get_by_username('alice') is None
+
+
+def test_normalize_email_casefold_nfkc():
+    from logos_web_auth.users import normalize_email
+
+    assert normalize_email('User@Example.COM') == 'user@example.com'
+    assert normalize_email('K@example.com') == 'k@example.com'  # U+212A KELVIN SIGN -> k
+    assert normalize_email('ﬁ@example.com') == 'fi@example.com'  # ligature U+FB01 -> fi
+
+
+async def test_email_guardado_normalizado(app):
+    users = app.get('web.auth.users')
+    user = await users.create('carol', 'senha-segura-123', email='Carol@Example.COM')
+    assert user.email == 'carol@example.com'
+
+
+async def test_email_verified_default_false(app):
+    users = app.get('web.auth.users')
+    user = await users.create('dave', 'senha-segura-123', email='dave@example.com')
+    assert user.email_verified is False  # criação local não verifica email

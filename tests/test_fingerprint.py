@@ -55,3 +55,33 @@ async def test_module_trusted_proxies_reach_the_fingerprinter(secret_key):
         client=('192.168.1.10', 1),
     )
     assert fingerprinter.of(req) == fp('5.6.7.8', 'UA')
+
+
+def test_trusted_proxy_ignores_spoofed_leftmost_xff():
+    """O leftmost de XFF é spoofável pelo cliente original; vale o rightmost-untrusted."""
+    fpter = Fingerprinter(trusted_proxies=['10.0.0.0/8'])
+    req = make_request(
+        headers={'user-agent': 'UA', 'x-forwarded-for': '9.9.9.9, 1.2.3.4'},
+        client=('10.0.0.1', 5000),
+    )
+    assert fpter.of(req) == fp('1.2.3.4', 'UA')
+
+
+def test_trusted_proxy_chain_walks_right_to_left():
+    """Cadeia de proxies confiáveis: descarta da direita até achar o cliente."""
+    fpter = Fingerprinter(trusted_proxies=['10.0.0.0/8'])
+    req = make_request(
+        headers={'user-agent': 'UA', 'x-forwarded-for': '9.9.9.9, 1.2.3.4, 10.0.0.1, 10.0.0.2'},
+        client=('10.0.0.2', 5000),
+    )
+    assert fpter.of(req) == fp('1.2.3.4', 'UA')
+
+
+def test_malformed_xff_entry_not_trusted():
+    """Elemento malformado na cadeia: não confia nos anteriores (usa o socket)."""
+    fpter = Fingerprinter(trusted_proxies=['10.0.0.0/8'])
+    req = make_request(
+        headers={'user-agent': 'UA', 'x-forwarded-for': '9.9.9.9, garbage'},
+        client=('10.0.0.1', 5000),
+    )
+    assert fpter.of(req) == fp('10.0.0.1', 'UA')

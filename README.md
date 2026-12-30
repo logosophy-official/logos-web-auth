@@ -40,8 +40,8 @@ e `GET /auth/me` (JSON) encadeadas no `web.router_register` existente.
 | `web.auth.hasher` | `AbstractHasher` | instancia `crypto.hasher_type:<tipo>` (padrão `scrypt`) |
 | `web.auth.sessions` | `AbstractSessionService` | cookie `logos_session` HttpOnly, AAD = fingerprint IP+UA; `revoke()` (denylist em memória) |
 | `web.auth.service` | `AbstractAuthService` | `authenticate` / `login` / `logout` (revoga no servidor) / `resolve_request` |
-| `web.auth.rate_limiter` | `RateLimiter` | janela por `IP:username` (rate_key) nas falhas de login → 429 (`max_login_attempts`, `login_window_seconds`); trocar de User-Agent não reseta |
-| `web.auth.fingerprinter` | `Fingerprinter` | sha256(`ip|user-agent`); `trusted_proxies` habilita `X-Forwarded-For` só de proxies confiáveis |
+| `web.auth.rate_limiter` | `RateLimiter` | janela por `IP:username` (rate_key); `attempt`/`release` atômicos (concorrência não fura o limite) → 429 (`max_login_attempts`, `login_window_seconds`); trocar de User-Agent não reseta |
+| `web.auth.fingerprinter` | `Fingerprinter` | sha256(`ip|user-agent`); `trusted_proxies` habilita `X-Forwarded-For` só de proxies confiáveis — usa o IP **rightmost-untrusted** da lista (o leftmost é spoofável pelo cliente) |
 | `web.auth.authorizer` | `AbstractAuthorizer` | escopos da sessão; `'*'` = coringa |
 | `web.auth.guard` | — | por request: `require(['admin'])` levanta `PermissionDeniedError` |
 | `web.auth.csrf`, `web.auth.grants` | — | referências a `crypto.csrf` / `crypto.grants` |
@@ -70,7 +70,33 @@ e `GET /auth/me` (JSON) encadeadas no `web.router_register` existente.
 5. **Logout**: `POST /auth/logout` (com CSRF) **revoga o token no servidor**
    (denylist de hash do token até o TTL) e limpa os cookies — token copiado
    antes do logout não funciona mais. A denylist é em memória (vale por
-   processo); produção multi-worker exige store compartilhado (Redis/banco).
+   processo); em produção multi-worker use `redis_url` (ver abaixo) para store
+   compartilhado em Redis.
+
+## Rate limit e revogação compartilhados (Redis, multi-worker)
+
+Por padrão, o rate limit de login e a denylist de revogação de sessão ficam em
+memória (valem por processo). Em produção com múltiplos workers, configure
+`redis_url` para compartilhar os dois entre todos os processos:
+
+```python
+WebAuthModule(redis_url='redis://localhost:6379/0')
+# ou via env: LOGOS_REDIS_URL=redis://localhost:6379/0
+```
+
+Com `redis_url` configurado:
+
+- `web.auth.rate_limiter` vira `RedisRateLimiter` — janela deslizante em ZSET
+  por chave, com atomicidade via script Lua no Redis (requisições concorrentes
+  em workers diferentes não furam o limite, CWE-362). As chaves recebem
+  `EXPIRE = window`, então nada acumula (CWE-770).
+- `web.auth.revocation_store` vira `RedisRevocationStore` — a denylist de logout
+  passa a valer em todos os workers (`SETEX` com TTL = TTL da sessão, CWE-613).
+
+Requer o extra opcional: `uv add logos-web-auth[redis]` (ou `pip install redis>=5`).
+Se `redis_url` é informado mas o pacote `redis` não está instalado, a aplicação
+falha explicitamente na subida (fail-closed). Sem `redis_url`, o comportamento
+em memória é preservado (retrocompatível).
 
 ## Store persistente de usuários (SQLite, à prova de dump)
 
@@ -183,8 +209,9 @@ Endpoints (prefixo `sso_prefix`, padrão `/oauth`):
 - `GET /oauth/authorize?client_id=...&redirect_uri=...&response_type=code&scope=...&state=...&code_challenge=...&code_challenge_method=S256&nonce=...`
   — sem sessão, redireciona (303) para `/auth/login?next=...` e volta ao authorize
   depois do login; com sessão, 303 para o `redirect_uri` com `code` + `state`
-- `POST /oauth/token` (form: `grant_type=authorization_code`, `code`, `redirect_uri`,
-  `client_id`, `client_secret`, `code_verifier`) → `{"access_token", "token_type": "Bearer",
+- `POST /oauth/token` (form: `grant_type=authorization_code`, `code`, `redirect_uri` —
+  obrigatório e idêntico ao do authorize, `client_id`, `client_secret`, `code_verifier`;
+  com rate limit por IP → 429) → `{"access_token", "token_type": "Bearer",
   "expires_in", "scope"}` e, se o `CryptoModule` tiver `signing_key`, também `id_token`
   assinado via `crypto.token_factory` 'signed' (clientes logos validam com
   `await token_factory.validate('signed', id_token)`; clientes externos não-logos não
@@ -192,7 +219,9 @@ Endpoints (prefixo `sso_prefix`, padrão `/oauth`):
   `access_token` (modo OAuth2 puro, sem OIDC)
 - `GET /oauth/userinfo` com `Authorization: Bearer <access_token>` → claims filtrados
   pelo escopo: `sub` sempre; `preferred_username` (profile/openid); `email` +
-  `email_verified` (email)
+  `email_verified` (email) — `email_verified` só é `true` quando o email foi
+  confirmado por provedor externo (vínculo OAuth); usuário criado local não
+  tem email verificado
 
 Segurança: `redirect_uri` conferido contra a allowlist exata (anti open redirect →
 400 `invalid_redirect_uri`); `client_secret` comparado com `hmac.compare_digest`

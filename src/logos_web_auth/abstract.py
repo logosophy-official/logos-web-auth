@@ -108,9 +108,12 @@ class AbstractAuthService(ABC):
         """Verifica credenciais; levanta AuthError('credenciais inválidas') em falha."""
 
     @abstractmethod
-    async def login(self, username: str, password: str, fingerprint: str = '', rate_key: Optional[str] = None) -> Awaitable[Tuple[AbstractUser, str, Optional[str]]]:
+    async def login(self, username: str, password: str, fingerprint: str = '', rate_key: Optional[str] = None,
+                    rate_ip: Optional[str] = None) -> Awaitable[Tuple[AbstractUser, str, Optional[str]]]:
         """Autentica e emite (usuário, token de sessão, grant efêmero opcional).
-        `rate_key` é a chave do rate limit (IP+username); se None, usa o fingerprint."""
+        `rate_key` é a chave do rate limit (IP+username); se None, usa o fingerprint.
+        `rate_ip`, quando informado, dispara um 2º nível de rate limit por IP puro
+        (bound o nº de chaves por username que um IP pode criar)."""
 
     @abstractmethod
     async def resolve_request(self, request: Request) -> Awaitable[Tuple[Optional[AbstractUser], Optional[Mapping[str, Any]]]]:
@@ -119,6 +122,68 @@ class AbstractAuthService(ABC):
     @abstractmethod
     async def logout(self, request: Request) -> Awaitable[None]:
         """Revoga a sessão do cookie no servidor (denylist) — logout real, não só limpar cookie."""
+
+
+class AbstractRateLimiter(ABC):
+    """Contrato do rate limiter: janela deslizante por chave (ex.: `ip:username`).
+
+    `attempt` reserva uma tentativa atomicamente e devolve um id de reserva
+    (para `release`); levanta RateLimitError quando o limite estoura.
+    `release` devolve a reserva de uma tentativa que deu certo. `check` só
+    consulta; `hit` registra e levanta ao estourar. `remaining`/`snapshot`
+    são informativos.
+    """
+
+    @abstractmethod
+    async def check(self, key: str) -> Awaitable[None]:
+        """Levanta RateLimitError se a chave já está no limite da janela."""
+
+    @abstractmethod
+    async def hit(self, key: str) -> Awaitable[None]:
+        """Registra uma tentativa; levanta RateLimitError ao estourar o limite."""
+
+    @abstractmethod
+    async def attempt(self, key: str) -> Awaitable[str]:
+        """Reserva uma tentativa atomicamente; devolve o id da reserva.
+
+        Levanta RateLimitError se o limite já estourou. Chame antes do trabalho
+        caro; em sucesso, chame `release(key, reservation)`.
+        """
+
+    @abstractmethod
+    def release(self, key: str, reservation: Optional[str] = None) -> Awaitable[None]:
+        """Devolve a reserva de uma tentativa que deu certo (não consome a janela).
+
+        Se `reservation` for informado, remove exatamente aquele membro; senão,
+        remove o membro mais recente da chave.
+        """
+
+    @abstractmethod
+    def remaining(self, key: str) -> Awaitable[int]:
+        """Tentativas restantes na janela (informativo)."""
+
+
+class AbstractRevocationStore(ABC):
+    """Contrato do store de revogação (denylist) compartilhável entre workers.
+
+    `revoke(digest, ttl)` marca o digest como revogado até expirar; `is_revoked`
+    consulta. O digest é o hash do token — nunca o token em si.
+    """
+
+    @abstractmethod
+    async def revoke(self, digest: str, ttl_seconds: int) -> Awaitable[None]: ...
+
+    @abstractmethod
+    async def is_revoked(self, digest: str) -> Awaitable[bool]: ...
+
+
+class AbstractSingleUseStore(ABC):
+    """Store de tokens single-use (CWE-367): `mark_used(digest, ttl)` devolve
+    True se o digest AINDA NÃO foi usado e o marca atomicamente; False se já
+    foi usado (replay). Compartilhável entre workers quando Redis."""
+
+    @abstractmethod
+    async def mark_used(self, digest: str, ttl_seconds: int) -> Awaitable[bool]: ...
 
 
 class AbstractOAuthIdentityStore(ABC):

@@ -15,11 +15,13 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
 from logos_crypto.abstract import AbstractEphemeralTokenService
-from logos_web_auth.abstract import AbstractOAuthIdentityStore, AbstractSessionService, AbstractUser, AbstractUserStore
+from logos_web_auth.abstract import AbstractOAuthIdentityStore, AbstractSessionService, AbstractSingleUseStore, AbstractUser, AbstractUserStore
 from logos_web_auth.errors import AuthError
 from logos_web_auth.fingerprint import Fingerprinter
-from logos_web_auth.ratelimit import RateLimiter
-from logos_web_auth.users import UserRecord
+from logos_web_auth.abstract import AbstractRateLimiter as RateLimiter
+from logos_web_auth.redis_store import InMemorySingleUseStore
+from logos_web_auth.urls import safe_redirect_path
+from logos_web_auth.users import UserRecord, normalize_email
 
 STATE_COOKIE = 'logos_oauth_state'
 STATE_TTL = 600
@@ -54,9 +56,17 @@ def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b'=').decode('ascii')
 
 
+_MAX_RESPONSE_BYTES = 1_048_576  # 1 MiB: resposta do provedor nunca é maior que isso (CWE-400)
+
+
 def _http_json(method: str, url: str, data: Optional[Mapping[str, str]] = None,
                headers: Optional[Mapping[str, str]] = None, timeout: int = 10) -> Any:
-    """HTTP mínimo (stdlib) para falar com o provedor — roda em thread via to_thread."""
+    """HTTP mínimo (stdlib) para falar com o provedor — roda em thread via to_thread.
+
+    A resposta é lida em chunks de 64 KiB até no máximo `_MAX_RESPONSE_BYTES`:
+    um provedor comprometido não consegue drenar a memória do servidor com uma
+    resposta gigante (CWE-400).
+    """
     body = None
     hdrs = dict(headers or {})
     if data is not None:
@@ -64,7 +74,17 @@ def _http_json(method: str, url: str, data: Optional[Mapping[str, str]] = None,
         hdrs['Content-Type'] = 'application/x-www-form-urlencoded'
     request = urllib.request.Request(url, data=body, headers=hdrs, method=method)
     with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.loads(response.read().decode('utf-8'))
+        chunks: list[bytes] = []
+        size = 0
+        while True:
+            chunk = response.read(65536)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > _MAX_RESPONSE_BYTES:
+                raise AuthError(f'resposta do provedor excede {_MAX_RESPONSE_BYTES} bytes')
+            chunks.append(chunk)
+        return json.loads(b''.join(chunks).decode('utf-8'))
 
 
 class OAuthService:
@@ -84,7 +104,9 @@ class OAuthService:
                  sessions: AbstractSessionService, user_store: AbstractUserStore,
                  identities: AbstractOAuthIdentityStore, fingerprinter: Fingerprinter,
                  limiter: Optional[RateLimiter] = None, path_prefix: str = '/auth/oauth',
-                 state_cookie: str = STATE_COOKIE) -> None:
+                 state_cookie: str = STATE_COOKIE, secure: bool = True,
+                 single_use: Optional[AbstractSingleUseStore] = None,
+                 base_url: str = '') -> None:
         group = context.get('web.auth.oauth.provider')  # Group lazy: name -> Reference
         self._providers = {name: context.get(f'web.auth.oauth.provider:{name}') for name in group}
         self._ephemeral = ephemeral
@@ -93,9 +115,11 @@ class OAuthService:
         self._identities = identities
         self._fingerprinter = fingerprinter
         self._limiter = limiter
+        self._single_use = single_use or InMemorySingleUseStore()
+        self._base_url = base_url.rstrip('/')
         self._prefix = path_prefix.rstrip('/')
         self._state_cookie = state_cookie
-        self._used_states: dict[str, float] = {}
+        self._secure = secure
         self._jwks_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 
     # ---------- helpers ----------
@@ -107,17 +131,22 @@ class OAuthService:
         return provider
 
     def _redirect_uri(self, provider: OAuthProvider, request: Request) -> str:
-        return provider.redirect_uri or f'{request.base_url}{self._prefix}/{provider.name}/callback'
+        # CWE-601: nunca derivar o redirect_uri do Host header (spoofável) —
+        # ou o provider configura redirect_uri, ou o módulo configura base_url;
+        # sem nenhum dos dois, fail-closed.
+        if provider.redirect_uri:
+            return provider.redirect_uri
+        if self._base_url:
+            return f'{self._base_url.rstrip("/")}{self._prefix}/{provider.name}/callback'
+        raise AuthError(
+            f'provedor {provider.name!r}: redirect_uri não configurado e base_url do módulo vazio — '
+            'configure redirect_uri no provider ou base_url no WebAuthModule (nunca derivamos do Host header)'
+        )
 
     def _safe_next(self, value: Optional[str]) -> str:
-        """Só path relativo (anti open redirect): começa com '/' e não com '//'."""
-        if value and value.startswith('/') and not value.startswith('//'):
-            return value
-        return '/'
-
-    def _purge_used_states(self, now: float) -> None:
-        for digest in [d for d, exp in self._used_states.items() if exp <= now]:
-            del self._used_states[digest]
+        """Só path relativo seguro (anti open redirect, CWE-601): bloqueia
+        '//', '/\\' (browser normaliza '\\' para '/') e caracteres de controle."""
+        return safe_redirect_path(value, default='/')
 
     # ---------- fluxo ----------
 
@@ -146,11 +175,15 @@ class OAuthService:
         }
         response = RedirectResponse(f'{provider.authorize_url}?{urllib.parse.urlencode(params)}', status_code=303)
         response.set_cookie(self._state_cookie, state, max_age=STATE_TTL, httponly=True,
-                            samesite='lax', path='/')
+                            samesite='lax', secure=self._secure, path='/')
         return response
 
     async def callback(self, provider_name: str, request: Request) -> Response:
         provider = self.provider(provider_name)
+        if self._limiter is not None:
+            # rate limit por IP no endpoint público de callback (CWE-307):
+            # flood de states inválidos não deve custar AES-GCM por request
+            await self._limiter.hit(f'oauth:cb:{self._fingerprinter.ip_of(request)}')
         query = request.query_params
         code = query.get('code') or ''
         state = query.get('state') or ''
@@ -161,12 +194,10 @@ class OAuthService:
             raise AuthError('callback OAuth inválido (state ausente ou divergente)')
         fingerprint = self._fingerprinter.of(request)
         digest = hashlib.sha256(state.encode('utf-8')).hexdigest()
-        now = time.monotonic()
-        self._purge_used_states(now)
-        if digest in self._used_states:
+        # single-use atômico do state (CWE-367); com Redis, compartilhado entre workers
+        if not await self._single_use.mark_used(digest, STATE_TTL):
             raise AuthError('state OAuth já utilizado (replay)')
         payload = await self._ephemeral.validate(state, aad=fingerprint.encode('utf-8'))
-        self._used_states[digest] = now + STATE_TTL
         if payload.get('provider') != provider.name:
             raise AuthError('state de outro provedor')
 
@@ -176,7 +207,7 @@ class OAuthService:
         subject = str(claims.get('sub') or '')
         if not subject:
             raise AuthError('provedor não devolveu sub')
-        email = claims.get('email')
+        email = normalize_email(str(claims.get('email'))) if claims.get('email') else None
         email_verified = bool(claims.get('email_verified', False))
 
         user = await self._resolve_user(provider.name, subject, email, email_verified)
@@ -297,13 +328,21 @@ class OAuthService:
             existing_id = await self._identities.find_by_email(email)
             if existing_id is None:
                 existing_id = None
-                user = await self._users.get_by_username(email.lower())
+                user = await self._users.get_by_username(email)
                 if user is not None:
                     existing_id = user.id
             if existing_id is not None:
                 user = await self._users.get_by_id(existing_id)
                 if user is not None and not user.disabled:
                     await self._identities.link(provider, subject, email, user.id)
+                    changes = {}
+                    if user.email is None:
+                        changes['email'] = email
+                    if changes.get('email', user.email) == email and not user.email_verified:
+                        # email confirmado pelo provedor: marca como verificado
+                        changes['email_verified'] = True
+                    if changes:
+                        await self._users.save(user.with_changes(**changes))
                     return user
         if not (email and email_verified):
             raise AuthError('provedor não confirmou o email (email_verified ausente/falso) — vínculo recusado')
@@ -321,7 +360,7 @@ class OAuthService:
         while await self._users.get_by_username(username) is not None:
             suffix += 1
             username = f'{base}_{suffix}'
-        user = UserRecord(id=uuid.uuid4().hex, username=username, password_hash='', scopes=(), email=email.lower())
+        user = UserRecord(id=uuid.uuid4().hex, username=username, password_hash='', scopes=(), email=email, email_verified=True)
         await self._users.save(user)
         await self._identities.link(provider, subject, email, user.id)
         return user
