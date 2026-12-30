@@ -13,14 +13,6 @@ jobs:
     steps:
       # actions pinadas por SHA (supply chain, CWE-829)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      # logos-crypto ainda não está no Gemfury: entra por path local (ver
-      # comentário no pyproject.toml), pinado no commit revisado. Remover
-      # quando for publicado.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: logosophy/logos-crypto
-          path: ../logos-crypto
-          ref: 3b14acc1e07a66245ac42ab497e82a590b720c91
       - run: uv sync --dev
       - run: uv run pytest -q
 

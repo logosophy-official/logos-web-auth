@@ -445,22 +445,13 @@ wheels = [
 [[package]]
 name = "logos-crypto"
 version = "0.1.0"
-source = { directory = "../logos-crypto" }
+source = { registry = "https://pypi.fury.io/logosophy/" }
 dependencies = [
     { name = "cryptography" },
     { name = "logos-cdi" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "cryptography", specifier = ">=45" },
-    { name = "logos-cdi", specifier = ">=0.3.0", index = "https://pypi.fury.io/logosophy/" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = ">=9.2.0" },
-    { name = "pytest-asyncio", specifier = ">=1.0.0" },
+wheels = [
+    { url = "https://pypi.fury.io/logosophy/-/ver_hJqxn/logos_crypto-0.1.0-py3-none-any.whl", hash = "sha256:b35d10009715d21ad6eef1a287e16c0947dc5ab0eaba355af07921e3070ba72b" },
 ]
 
 [[package]]
@@ -508,7 +499,7 @@ dev = [
 requires-dist = [
     { name = "logos-cdi", specifier = ">=0.8.1", index = "https://pypi.fury.io/logosophy/" },
     { name = "logos-cli", specifier = ">=0.4.0", index = "https://pypi.fury.io/logosophy/" },
-    { name = "logos-crypto", directory = "../logos-crypto" },
+    { name = "logos-crypto", specifier = ">=0.1.0", index = "https://pypi.fury.io/logosophy/" },
     { name = "logos-web", specifier = ">=0.3.1", index = "https://pypi.fury.io/logosophy/" },
     { name = "redis", marker = "extra == 'redis'", specifier = ">=5.0.0" },
     { name = "starlette", specifier = ">=1.10.0" },

@@ -117,10 +117,9 @@ Para ativar no servidor: `WebModule(middlewares=[..., 'web.middleware.auth'])`.
   duas linhas em branco entre definições de top level (PEP 8). Type hints em
   todas as assinaturas; atributos internos com `_` prefixo; `__init__`
   explícito com `super().__init__()`.
-- Dependências: `logos-cdi` e `logos-web` do index privado Gemfury
-  `https://pypi.fury.io/logosophy/` (públicos para read); `logos-crypto` entra
-  por **path local** (`../logos-crypto`) até ser publicado no Fury — ver o
-  comentário no `pyproject.toml`. `starlette` vem do PyPI.
+- Dependências: `logos-cdi`, `logos-crypto` e `logos-web` do index privado
+  Gemfury `https://pypi.fury.io/logosophy/` (públicos para read);
+  `starlette` vem do PyPI.
 - Permissão por rota é declarativa (YAML `auth`/`scopes` ou `ScopedMethod`) e
   fail-closed: sem `web.middleware.auth` na cadeia, `web.auth.user` não existe
   e a rota responde 401. Hierarquia de escopos só por `.` (ponto).
@@ -136,7 +135,7 @@ Para ativar no servidor: `WebModule(middlewares=[..., 'web.middleware.auth'])`.
 ## Comandos úteis
 
 ```bash
-uv lock && uv sync --dev     # instala deps (logos-crypto vem do path local)
+uv lock && uv sync --dev     # instala deps (index Fury + PyPI)
 uv run pytest -q             # testes
 uv run logos server:run      # roda o servidor de exemplo (usa main.py)
 uv build --wheel             # gera só a wheel (dist/)
@@ -153,10 +152,7 @@ uv build --wheel             # gera só a wheel (dist/)
 ## Publicação
 
 CI em `.github/workflows/ci.yml`: `test` em push/PR; `publish` em tags `v*`.
-**Antes de publicar este pacote no Fury**, publicar o `logos-crypto` e trocar
-o source de path para `index = "fury"` no `pyproject.toml` (e remover o
-checkout extra do logos-crypto no CI). Para publicar:
-`git tag v0.1.0 && git push origin v0.1.0`.
+Para publicar: `git tag v0.1.0 && git push origin v0.1.0`.
 
 ## Filosofias do projeto (logos)
 

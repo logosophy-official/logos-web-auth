@@ -34,15 +34,10 @@ build-backend = "uv_build"
 [tool.uv.build-backend]
 module-name = "logos_web_auth"
 
-# ATENÇÃO: logos-crypto ainda não está publicado no Gemfury (404 em
-# https://pypi.fury.io/logosophy/logos-crypto/). Até lá ele entra por path
-# local; na publicação do logos-crypto no Fury, trocar esta linha para
-# `logos-crypto = { index = "fury" }` e remover o checkout extra do
-# logos-crypto no .github/workflows/ci.yml.
 [tool.uv.sources]
 logos-cdi = { index = "fury" }
 logos-cli = { index = "fury" }
-logos-crypto = { path = "../logos-crypto" }
+logos-crypto = { index = "fury" }
 logos-web = { index = "fury" }
 
 [[tool.uv.index]]

@@ -273,8 +273,6 @@ filho, em qualquer profundidade); `'*'` é coringa total; filho nunca cobre pai;
 ## Desenvolvimento
 
 - Gerenciador: `uv` (build wheel only); Python >= 3.14; fontes `.py` em CRLF.
-- `logos-crypto` entra por path local (`../logos-crypto`) até ser publicado no
-  Gemfury — ver comentário no `pyproject.toml`.
+- `logos-crypto` vem do index Gemfury, como as demais dependências `logos-*`.
 - Testes: `uv run pytest -q` (unitário + integração CDI + e2e com `TestClient`).
-- Publicação: tag `v*` dispara publish no Gemfury (CI), depois de publicar o
-  `logos-crypto` e trocar o source no `pyproject.toml`.
+- Publicação: tag `v*` dispara publish no Gemfury (CI).
