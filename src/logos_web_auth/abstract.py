@@ -48,6 +48,10 @@ class AbstractUserStore(ABC):
     async def save(self, user: AbstractUser) -> Awaitable[AbstractUser]:
         """Upsert: cria ou atualiza (ex.: rehash de senha)."""
 
+    @abstractmethod
+    async def list_all(self) -> Awaitable[Sequence[AbstractUser]]:
+        """Lista todos os usuários (para auditoria/comandos, ex.: logos auth:scopes)."""
+
 
 class AbstractUserService(ABC):
     """Contrato do serviço de usuários: criação com hash de senha."""

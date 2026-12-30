@@ -101,7 +101,24 @@ LOGOS_APP_URL=main:app LOGOS_USER_PASSWORD='...' uv run logos auth:user:create -
 
 O comando (`cli.command:auth:user:create`, em `commands.py`) nunca imprime nem
 loga a senha ou o hash; falhas (username duplicado, senha curta) saem com
-`erro: ...` no stderr e exit code 1.
+`erro: ...` no stderr e exit code 1. Ctrl+C sai limpo com exit 130.
+
+**Escolha interativa de escopos**: omitindo `--scopes`, o comando lista os
+escopos do projeto (coletados das rotas via `web.router_register` + dos
+usuários do store, igual ao `logos auth:scopes`) e você escolhe por número ou
+nome (`1,3`, `admin`, `admin.catalog, profile:read`; vazio = nenhum escopo):
+
+```
+escopos disponíveis no projeto:
+  1) admin
+  2) admin.catalog
+  3) profile:read
+escopos> 1,3
+```
+
+**`logos auth:scopes`** — lista todos os escopos do projeto: rotas com
+permissão declarada, escopos distintos nas rotas e escopos em uso pelos
+usuários (auditoria rápida de permissões).
 
 ## Permissões por rota (declarativo, sem tocar no logos-web)
 

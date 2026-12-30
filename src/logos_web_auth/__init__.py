@@ -131,6 +131,12 @@ class WebAuthModule(AbstractModule):
             })
             .add_service('cli.command:auth:user:create', 'logos_web_auth.commands.CreateUserCommand', {
                 'users': Reference('web.auth.users'),
+                'store': Reference('web.auth.user_store'),
+                'register': OptionalReference('web.router_register'),
+            })
+            .add_service('cli.command:auth:scopes', 'logos_web_auth.commands.ListScopesCommand', {
+                'store': Reference('web.auth.user_store'),
+                'register': OptionalReference('web.router_register'),
             })
         )
         if self.register_routes:

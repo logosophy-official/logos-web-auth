@@ -101,6 +101,9 @@ class MemoryUserStore(AbstractUserStore):
         self._by_id[user.id] = user
         return user
 
+    async def list_all(self) -> list[AbstractUser]:
+        return list(self._by_id.values())
+
 
 class UserService(AbstractUserService):
     """Criação de usuários: valida username/senha, faz o hash e persiste no store."""

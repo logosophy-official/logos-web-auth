@@ -31,6 +31,18 @@ class ScopedMethod(Method):
         self._require_auth = require_auth or bool(self._scopes)
         self._login_path = login_path
 
+    @property
+    def scopes(self) -> tuple[str, ...]:
+        return self._scopes
+
+    @property
+    def require_auth(self) -> bool:
+        return self._require_auth
+
+    @property
+    def login_path(self) -> Optional[str]:
+        return self._login_path
+
     def get(self, context, name):
         handler = super().get(context, name)
         if not self._require_auth:

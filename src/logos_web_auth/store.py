@@ -125,6 +125,13 @@ class SqliteUserStore(AbstractUserStore):
                 raise
         return user
 
+    async def list_all(self) -> list[AbstractUser]:
+        with self._lock:
+            rows = self._conn.execute(
+                'SELECT id, username_record, password_hash, scopes, disabled, created_at FROM users'
+            ).fetchall()
+        return [await self._row_to_user(row) for row in rows]
+
     def close(self) -> None:
         with self._lock:
             self._conn.close()

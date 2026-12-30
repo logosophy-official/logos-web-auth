@@ -71,6 +71,14 @@ async def test_store_rejects_username_of_another_user(app, seeded_user):
         await store.save(outro)
 
 
+async def test_memory_store_list_all(app, seeded_user):
+    users = app.get('web.auth.users')
+    await users.create('bob', 'senha-segura-456', scopes=['admin'])
+    store = app.get('web.auth.user_store')
+    all_users = await store.list_all()
+    assert {u.username for u in all_users} == {'alice', 'bob'}
+
+
 async def test_memory_store_isolated_instances():
     a = MemoryUserStore()
     b = MemoryUserStore()

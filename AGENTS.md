@@ -65,8 +65,11 @@ arquivo antes de alterar o projeto.
 - `web.auth.guard` — `Guard` por request: lê `web.auth.user` do contexto.
 - `web.auth.controller` — endpoints JSON: `GET/POST <login_path>`, `POST <logout_path>`, `GET <me_path>`.
 - `cli.command:auth:user:create` — `logos auth:user:create --username X [--scopes a,b]`;
+  sem `--scopes`, menu interativo com os escopos do projeto (rotas + usuários);
   senha via `--password` (evitar), env `LOGOS_USER_PASSWORD` ou prompt getpass
-  com confirmação; nunca imprime senha/hash; erro → exit 1.
+  com confirmação; nunca imprime senha/hash; erro → exit 1; Ctrl+C → exit 130.
+- `cli.command:auth:scopes` — `logos auth:scopes`: lista escopos das rotas
+  (ScopedMethod) e dos usuários (store.list_all) para auditoria.
 - `web.middleware.auth` — injeta `web.auth.user`/`web.auth.session` no contexto do request.
 - `web.middleware.auth.required` — 401 (ou redirect 303 em GET se `login_redirect=True`).
 - `web.router_register` — `AuthRouteRegister` encadeado via `parent` (rotas de auth).

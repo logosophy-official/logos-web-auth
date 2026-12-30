@@ -109,6 +109,17 @@ async def test_arquivo_com_permissao_0600(tmp_path, vault):
     assert mode == 0o600
 
 
+async def test_sqlite_list_all(tmp_path, vault):
+    store = SqliteUserStore(tmp_path / 'users.db', vault)
+    await store.save(make_user('alice', scopes=('profile:read',)))
+    await store.save(make_user('bob', scopes=('admin',)))
+    all_users = await store.list_all()
+    assert {u.username for u in all_users} == {'alice', 'bob'}
+    by_name = {u.username: u for u in all_users}
+    assert list(by_name['bob'].scopes) == ['admin']
+    store.close()
+
+
 async def test_get_inexistente_retorna_none(tmp_path, vault):
     store = SqliteUserStore(tmp_path / 'users.db', vault)
     assert await store.get_by_username('ninguem') is None
