@@ -90,18 +90,18 @@ linhas). A senha fica só como hash scrypt.
 > arbitrário (CWE-502) — um arquivo comprometido vira RCE. SQLite é a escolha
 > segura (transacional, sem servidor, stdlib).
 
-Criar o primeiro usuário (uma vez só):
+Criar o primeiro usuário (uma vez só), direto pelo CLI do logos:
 
 ```bash
-uv run python -c "
-import asyncio, secrets
-from logos_cdi.application import Application
-from logos_crypto import CryptoModule
-from logos_web_auth import WebAuthModule
-app = Application(modules=[CryptoModule(secret_key=bytes.fromhex('...')), WebAuthModule(user_store_path='data/users.db')])
-asyncio.run(app.get('web.auth.users').create('admin', 'senha-...', scopes=['*']))
-"
+# senha via prompt (sem echo, com confirmação) — recomendado:
+LOGOS_APP_URL=main:app uv run logos auth:user-create --username admin --scopes '*'
+# ou via env (evite --password em texto claro: fica no histórico do shell):
+LOGOS_APP_URL=main:app LOGOS_USER_PASSWORD='...' uv run logos auth:user-create --username admin --scopes '*'
 ```
+
+O comando (`cli.command:auth:user-create`, em `commands.py`) nunca imprime nem
+loga a senha ou o hash; falhas (username duplicado, senha curta) saem com
+`erro: ...` no stderr e exit code 1.
 
 ## Permissões por rota (declarativo, sem tocar no logos-web)
 

@@ -81,6 +81,13 @@ routes:
 ATENÇÃO: o `YamlRouteRegister` padrão do logos-web ignora `auth`/`scopes`.
 Hierarquia por `.`: `admin` cobre `admin.catalog`; `*` coringa; filho não cobre pai.
 
+## Comando CLI de criação de usuário
+
+`logos auth:user-create --username admin --scopes '*'` — senha via prompt
+getpass (recomendado), env `LOGOS_USER_PASSWORD` ou `--password` (fica no
+histórico do shell). Nunca imprime senha/hash; username duplicado/senha curta
+→ exit 1. Funciona com o store persistente (`user_store_path`).
+
 ## Regras inegociáveis
 
 - Sessão é token efêmero do `crypto.ephemeral` com AAD no fingerprint — nunca
