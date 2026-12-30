@@ -56,4 +56,8 @@ class CreateUserCommand(AbstractCommand):
         except AuthError as error:
             print(f'erro: {error}', file=sys.stderr)
             raise SystemExit(1) from error
+        except KeyboardInterrupt:
+            # Ctrl+C (ex.: no prompt getpass): saída limpa, sem traceback, exit 130
+            print('\ninterrompido (Ctrl+C) — usuário não criado', file=sys.stderr)
+            raise SystemExit(130) from None
         print(f'usuário criado: {json.dumps(user.public_dict(), ensure_ascii=False)}')

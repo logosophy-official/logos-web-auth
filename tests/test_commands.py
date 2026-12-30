@@ -104,6 +104,21 @@ def test_comando_persiste_no_store_sqlite(secret_key, tmp_path, monkeypatch):
     assert token
 
 
+def test_keyboard_interrupt_sai_limpo_com_130(app, monkeypatch, capsys):
+    """Ctrl+C no prompt: sem traceback, mensagem limpa no stderr, exit 130."""
+    def raise_ctrl_c(prompt=''):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr('logos_web_auth.commands.getpass.getpass', raise_ctrl_c)
+    with pytest.raises(SystemExit) as exc:
+        run_command(app, monkeypatch, ['--username', 'gina'])
+    assert exc.value.code == 130
+    err = capsys.readouterr().err
+    assert 'interrompido' in err
+    assert 'Traceback' not in err
+    assert asyncio.run(app.get('web.auth.user_store').get_by_username('gina')) is None
+
+
 def test_descoberta_pelo_group_do_cli(secret_key):
     from logos_cli import CLIModule
 
