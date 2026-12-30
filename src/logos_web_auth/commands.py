@@ -14,7 +14,7 @@ from logos_web_auth.errors import AuthError
 
 
 class CreateUserCommand(AbstractCommand):
-    """`logos user:create`: cria usuário no store configurado (persistente
+    """`logos auth:user:create`: cria usuário no store configurado (persistente
     se `user_store_path`).
 
     A senha nunca é impressa nem logada: vem de `--password` (evite — fica no
