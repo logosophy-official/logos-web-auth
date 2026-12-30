@@ -94,12 +94,12 @@ Criar o primeiro usuário (uma vez só), direto pelo CLI do logos:
 
 ```bash
 # senha via prompt (sem echo, com confirmação) — recomendado:
-LOGOS_APP_URL=main:app uv run logos auth:user-create --username admin --scopes '*'
+LOGOS_APP_URL=main:app uv run logos user:create --username admin --scopes '*'
 # ou via env (evite --password em texto claro: fica no histórico do shell):
-LOGOS_APP_URL=main:app LOGOS_USER_PASSWORD='...' uv run logos auth:user-create --username admin --scopes '*'
+LOGOS_APP_URL=main:app LOGOS_USER_PASSWORD='...' uv run logos user:create --username admin --scopes '*'
 ```
 
-O comando (`cli.command:auth:user-create`, em `commands.py`) nunca imprime nem
+O comando (`cli.command:user:create`, em `commands.py`) nunca imprime nem
 loga a senha ou o hash; falhas (username duplicado, senha curta) saem com
 `erro: ...` no stderr e exit code 1.
 

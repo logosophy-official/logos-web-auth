@@ -129,7 +129,7 @@ class WebAuthModule(AbstractModule):
                 'login_path': self.login_path if self.login_redirect else None,
                 'public_paths': (self.login_path,),
             })
-            .add_service('cli.command:auth:user-create', 'logos_web_auth.commands.CreateUserCommand', {
+            .add_service('cli.command:user:create', 'logos_web_auth.commands.CreateUserCommand', {
                 'users': Reference('web.auth.users'),
             })
         )

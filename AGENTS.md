@@ -64,7 +64,7 @@ arquivo antes de alterar o projeto.
   o Scoped para rotas com permissão (teste em `test_scoped.py` prova o ignore).
 - `web.auth.guard` — `Guard` por request: lê `web.auth.user` do contexto.
 - `web.auth.controller` — endpoints JSON: `GET/POST <login_path>`, `POST <logout_path>`, `GET <me_path>`.
-- `cli.command:auth:user-create` — `logos auth:user-create --username X [--scopes a,b]`;
+- `cli.command:user:create` — `logos user:create --username X [--scopes a,b]`;
   senha via `--password` (evitar), env `LOGOS_USER_PASSWORD` ou prompt getpass
   com confirmação; nunca imprime senha/hash; erro → exit 1.
 - `web.middleware.auth` — injeta `web.auth.user`/`web.auth.session` no contexto do request.

@@ -18,13 +18,13 @@ def make_app(secret_key, **module_kwargs):
 
 
 def run_command(app, monkeypatch, argv, env=None):
-    """Simula `logos auth:user-create ...`: monta o parser e executa com argv.
+    """Simula `logos user:create ...`: monta o parser e executa com argv.
     Síncrono de propósito: execute() chama asyncio.run (não pode haver loop ativo)."""
-    monkeypatch.setattr(sys, 'argv', ['logos', 'auth:user-create'] + argv)
+    monkeypatch.setattr(sys, 'argv', ['logos', 'user:create'] + argv)
     monkeypatch.delenv('LOGOS_USER_PASSWORD', raising=False)
     for key, value in (env or {}).items():
         monkeypatch.setenv(key, value)
-    command = app.get('cli.command:auth:user-create')
+    command = app.get('cli.command:user:create')
     assert isinstance(command, CreateUserCommand)
     parser = ArgumentParser()
     command.define_arguments(parser)
@@ -33,7 +33,7 @@ def run_command(app, monkeypatch, argv, env=None):
 
 
 def test_comando_registrado(app):
-    assert isinstance(app.get('cli.command:auth:user-create'), CreateUserCommand)
+    assert isinstance(app.get('cli.command:user:create'), CreateUserCommand)
 
 
 def test_cria_usuario_com_scopes(app, monkeypatch, capsys):
@@ -109,5 +109,5 @@ def test_descoberta_pelo_group_do_cli(secret_key):
 
     app = Application(modules=[CLIModule(), CryptoModule(secret_key=secret_key), WebAuthModule()])
     commands = app.get('cli.command').commands
-    assert 'auth:user-create' in set(commands)
-    assert isinstance(commands['auth:user-create'], CreateUserCommand)
+    assert 'user:create' in set(commands)
+    assert isinstance(commands['user:create'], CreateUserCommand)
