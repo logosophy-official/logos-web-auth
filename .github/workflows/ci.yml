@@ -21,12 +21,20 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     container: ghcr.io/astral-sh/uv:python3.14-bookworm
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: uv build --wheel --out-dir dist
-      # twine vem do grupo dev (uv.lock, hash-pinado) — nunca `uv tool install` unpinned
-      - run: uv sync --group dev
-      - run: uv run twine upload --non-interactive --repository-url https://push.fury.io/logosophy/ dist/*
+      - run: ls -la dist/
+      # fury CLI pinado por release do upstream (mesmo padrão do logos-crypto)
+      - name: Install fury CLI
+        run: |
+          curl -sL https://github.com/gemfury/cli/releases/download/v1.0.0/fury-cli_1.0.0_Linux_x86_64.tar.gz -o /tmp/fury.tar.gz
+          tar -xzf /tmp/fury.tar.gz -C /tmp fury
+          install -m 755 /tmp/fury /usr/local/bin/fury
+      # --public: o pacote precisa ser público para read (twine/HTTPS criaria privado)
+      - name: Publish to Gemfury
         env:
-          TWINE_USERNAME: logosophy
-          TWINE_PASSWORD: ${{ secrets.FURY_TOKEN }}
+          FURY_TOKEN: ${{ secrets.FURY_TOKEN }}
+        run: fury push --public --yes --no-input dist/*
