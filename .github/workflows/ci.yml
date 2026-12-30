@@ -33,8 +33,15 @@ jobs:
           curl -sL https://github.com/gemfury/cli/releases/download/v1.0.0/fury-cli_1.0.0_Linux_x86_64.tar.gz -o /tmp/fury.tar.gz
           tar -xzf /tmp/fury.tar.gz -C /tmp fury
           install -m 755 /tmp/fury /usr/local/bin/fury
-      # --public: o pacote precisa ser público para read (twine/HTTPS criaria privado)
+      # --public: o pacote precisa ser público para read; se já existir (ex.:
+      # upload anterior), garante a visibilidade via API antes do push
       - name: Publish to Gemfury
         env:
           FURY_TOKEN: ${{ secrets.FURY_TOKEN }}
-        run: fury push --public --yes --no-input dist/*
+        run: |
+          code=$(curl -s -o /tmp/pkg.json -w '%{http_code}' -X PUT \
+            'https://api.fury.io/v1/repos/logosophy/packages/logos-web-auth/' \
+            -H "Authorization: Bearer $FURY_TOKEN" -H 'Content-Type: application/json' \
+            -d '{"public": true}')
+          echo "PUT package public=true -> HTTP $code"; head -c 300 /tmp/pkg.json; echo
+          fury push --public --yes --no-input dist/* || [ $? -eq 5 ]
