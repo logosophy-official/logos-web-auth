@@ -42,6 +42,37 @@ async def test_require_returns_user_or_raises():
         await authorizer.require(None, ['admin'])
 
 
+async def test_parent_scope_covers_child_at_any_depth():
+    authorizer = Authorizer()
+    assert await authorizer.allows(user_with(['admin']), ['admin.catalog'])
+    assert await authorizer.allows(user_with(['admin']), ['admin.catalog.edit'])
+    assert not await authorizer.allows(user_with(['admin.catalog']), ['admin'])
+    assert not await authorizer.allows(user_with(['admin']), ['finance.read'])
+
+
+async def test_colon_is_not_hierarchical():
+    authorizer = Authorizer()
+    assert await authorizer.allows(user_with(['profile:read']), ['profile:read'])
+    assert not await authorizer.allows(user_with(['profile:read']), ['profile:write'])
+
+
+async def test_each_needed_scope_must_be_covered():
+    authorizer = Authorizer()
+    assert await authorizer.allows(user_with(['admin', 'profile:read']), ['admin.catalog', 'profile:read'])
+    assert not await authorizer.allows(user_with(['admin']), ['admin.catalog', 'profile:read'])
+
+
+def test_scope_covers_prefix_requires_dot():
+    from logos_web_auth.authorizer import scope_covers
+
+    assert scope_covers('*', 'qualquer.coisa')
+    assert scope_covers('admin', 'admin')
+    assert scope_covers('admin', 'admin.catalog')
+    assert not scope_covers('admin', 'administrator')
+    assert not scope_covers('admin.catalog', 'admin')
+    assert not scope_covers('profile:read', 'profile:write')
+
+
 async def test_guard_reads_user_and_delegates():
     authorizer = Authorizer()
     guard = Guard(user_with(['admin']), authorizer)

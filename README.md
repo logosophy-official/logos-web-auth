@@ -72,6 +72,45 @@ e `GET /auth/me` (JSON) encadeadas no `web.router_register` existente.
    antes do logout não funciona mais. A denylist é em memória (vale por
    processo); produção multi-worker exige store compartilhado (Redis/banco).
 
+## Permissões por rota (declarativo, sem tocar no logos-web)
+
+Declare `auth`/`scopes` na própria rota — o handler fica limpo e a validação é
+automática no request via `ScopedMethod` + `web.auth.guard` (401 anônimo,
+403 sem escopo; com `login_redirect`, GET anônimo recebe 303 para o login).
+
+```yaml
+# routes.yml — use o ScopedYamlRouteRegister (o YamlRouteRegister padrão do
+# logos-web IGNORA auth/scopes e deixaria a rota pública!)
+routes:
+  admin:
+    path: /admin
+    methods: [GET]
+    endpoint: meu.endpoint.admin:handle
+    scopes: [admin]        # exige login + escopo 'admin'
+  perfil:
+    path: /perfil
+    endpoint: meu.endpoint.perfil:handle
+    auth: true             # só exige login
+  aberto:
+    path: /aberto
+    endpoint: meu.endpoint.aberto:handle   # sem auth/scopes: público
+```
+
+```python
+# no módulo da app:
+WebAuthModule(routes_yaml='routes.yml', login_redirect=True)
+
+# ou programático:
+from logos_web_auth.references import ScopedMethod
+router.add_route('/admin', ['GET'],
+                 ScopedMethod('meu.endpoint.admin', 'handle', scopes=('admin',)),
+                 name='admin')
+```
+
+**Hierarquia de escopos por `.`**: `admin` cobre `admin.catalog` (pai cobre
+filho, em qualquer profundidade); `'*'` é coringa total; filho nunca cobre pai;
+`:` não é hierárquico (`profile:read` não cobre `profile:write`).
+
 ## Desenvolvimento
 
 - Gerenciador: `uv` (build wheel only); Python >= 3.14; fontes `.py` em CRLF.

@@ -66,6 +66,21 @@ Adicione os nomes à lista `middlewares=` do `WebModule`, depois de exception/lo
 4. `GET /auth/me` → usuário autenticado (401 se anônimo). `POST /auth/logout`
    (com CSRF) **revoga o token no servidor** (denylist) e limpa os cookies.
 
+## Permissões por rota (declarativo)
+
+Sem decorator: declare na própria rota e o `ScopedMethod` valida sozinho:
+
+```yaml
+routes:
+  admin:   { path: /admin,   endpoint: meu.ep:handle, scopes: [admin] }
+  perfil:  { path: /perfil,  endpoint: meu.ep:perfil, auth: true }
+```
+
+`WebAuthModule(routes_yaml='routes.yml', login_redirect=True)` registra o
+`ScopedYamlRouteRegister` (com login_redirect, GET anônimo → 303 pro login).
+ATENÇÃO: o `YamlRouteRegister` padrão do logos-web ignora `auth`/`scopes`.
+Hierarquia por `.`: `admin` cobre `admin.catalog`; `*` coringa; filho não cobre pai.
+
 ## Regras inegociáveis
 
 - Sessão é token efêmero do `crypto.ephemeral` com AAD no fingerprint — nunca

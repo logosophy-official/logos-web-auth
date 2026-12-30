@@ -8,11 +8,20 @@ from logos_web_auth.errors import PermissionDeniedError
 WILDCARD_SCOPE = '*'
 
 
-class Authorizer(AbstractAuthorizer):
-    """Autorização por escopos carregados na sessão do usuário.
+def scope_covers(have: str, need: str) -> bool:
+    """Hierarquia de escopos por '.': 'admin' cobre 'admin' e 'admin.catalog'
+    (pai cobre filho em qualquer profundidade); '*' cobre tudo; filho nunca
+    cobre pai ('admin.catalog' não cobre 'admin'). ':' não é hierárquico."""
+    if have == WILDCARD_SCOPE or have == need:
+        return True
+    return need.startswith(have + '.')
 
-    O escopo coringa '*' (superusuário) cobre qualquer pedido. A sessão carrega
-    só metadados (sub, username, scopes, sid) — nunca a senha nem o hash.
+
+class Authorizer(AbstractAuthorizer):
+    """Autorização por escopos carregados na sessão, com hierarquia por '.':
+    um escopo do usuário cobre o pedido se for o coringa '*', igual ao pedido,
+    ou pai dele (prefixo + '.'). A sessão carrega só metadados (sub, username,
+    scopes, sid) — nunca a senha nem o hash.
     """
 
     async def allows(self, user: Optional[AbstractUser], scopes: Sequence[str]) -> bool:
@@ -20,7 +29,7 @@ class Authorizer(AbstractAuthorizer):
             return False
         if WILDCARD_SCOPE in user.scopes:
             return True
-        return all(scope in user.scopes for scope in scopes)
+        return all(any(scope_covers(have, need) for have in user.scopes) for need in scopes)
 
     async def require(self, user: Optional[AbstractUser], scopes: Sequence[str]) -> AbstractUser:
         if not await self.allows(user, scopes):

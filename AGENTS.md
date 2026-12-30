@@ -49,7 +49,15 @@ arquivo antes de alterar o projeto.
 - `web.auth.fingerprinter` — `Fingerprinter` (`trusted_proxies` do módulo).
 - `web.auth.csrf` / `web.auth.grants` — referências a `crypto.csrf` / `crypto.grants`.
 - `web.auth.service` — `AuthService`: `authenticate`, `login`, `logout` (revoga no servidor), `resolve_request`.
-- `web.auth.authorizer` — `Authorizer` (`allows`/`require` por escopos; `'*'` é coringa).
+- `web.auth.authorizer` — `Authorizer` (`allows`/`require` por escopos com
+  hierarquia por `.`: pai cobre filho, `'*'` coringa, filho não cobre pai).
+- `logos_web_auth.references.ScopedMethod` — referência de rota com permissão
+  declarada (`scopes`/`require_auth`/`login_path`): embute o handler com
+  validação automática do guard (401/403/303). Sem permissão, devolve o handler puro.
+- `logos_web_auth.register.ScopedYamlRouteRegister` — YAML de rotas com campos
+  `auth:` e `scopes:` por rota (via `WebAuthModule(routes_yaml=...)`).
+  **O `YamlRouteRegister` padrão do logos-web ignora esses campos** — só use
+  o Scoped para rotas com permissão (teste em `test_scoped.py` prova o ignore).
 - `web.auth.guard` — `Guard` por request: lê `web.auth.user` do contexto.
 - `web.auth.controller` — endpoints JSON: `GET/POST <login_path>`, `POST <logout_path>`, `GET <me_path>`.
 - `web.middleware.auth` — injeta `web.auth.user`/`web.auth.session` no contexto do request.
@@ -79,6 +87,9 @@ Para ativar no servidor: `WebModule(middlewares=[..., 'web.middleware.auth'])`.
   `https://pypi.fury.io/logosophy/` (públicos para read); `logos-crypto` entra
   por **path local** (`../logos-crypto`) até ser publicado no Fury — ver o
   comentário no `pyproject.toml`. `starlette` vem do PyPI.
+- Permissão por rota é declarativa (YAML `auth`/`scopes` ou `ScopedMethod`) e
+  fail-closed: sem `web.middleware.auth` na cadeia, `web.auth.user` não existe
+  e a rota responde 401. Hierarquia de escopos só por `.` (ponto).
 - Segurança de entrada/saída: nada de segredo em log; cookie de sessão sempre
   `HttpOnly` + `SameSite=Lax`; CSRF por cookie não-HttpOnly (double-submit)
   comparado em tempo constante e com escopo amarrado ao fingerprint; body de

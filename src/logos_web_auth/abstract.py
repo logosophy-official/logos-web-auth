@@ -113,7 +113,8 @@ class AbstractAuthService(ABC):
 
 
 class AbstractAuthorizer(ABC):
-    """Contrato de autorização por escopos: allows/require."""
+    """Contrato de autorização por escopos: allows/require. Hierarquia por '.':
+    escopo pai cobre filho ('admin' cobre 'admin.catalog'); '*' é coringa."""
 
     @abstractmethod
     async def allows(self, user: Optional[AbstractUser], scopes: Sequence[str]) -> Awaitable[bool]: ...

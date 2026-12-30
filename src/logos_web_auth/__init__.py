@@ -29,7 +29,7 @@ class WebAuthModule(AbstractModule):
                  csrf_scope: str = 'auth:login', grant_ttl: int = 300,
                  login_path: str = '/auth/login', logout_path: str = '/auth/logout',
                  me_path: str = '/auth/me', login_redirect: bool = False,
-                 register_routes: bool = True) -> None:
+                 register_routes: bool = True, routes_yaml: Optional[str] = None) -> None:
         super().__init__()
         self.cookie_name = cookie_name
         self.session_ttl = session_ttl
@@ -50,6 +50,7 @@ class WebAuthModule(AbstractModule):
         self.me_path = me_path
         self.login_redirect = login_redirect
         self.register_routes = register_routes
+        self.routes_yaml = routes_yaml
 
     def define_context(self, context: Any) -> Any:
         builder = (
@@ -121,6 +122,19 @@ class WebAuthModule(AbstractModule):
             })
         )
         if self.register_routes:
+            builder.add_service('web.auth.route_register', 'logos_web_auth.register.AuthRouteRegister', {
+                'parent': Decorated(context),
+                'login_path': self.login_path,
+                'logout_path': self.logout_path,
+                'me_path': self.me_path,
+            })
+        if self.routes_yaml:
+            builder.add_service('web.router_register', 'logos_web_auth.register.ScopedYamlRouteRegister', {
+                'path': self.routes_yaml,
+                'parent': Reference('web.auth.route_register') if self.register_routes else Decorated(context),
+                'login_path': self.login_path if self.login_redirect else None,
+            })
+        elif self.register_routes:
             builder.add_service('web.router_register', 'logos_web_auth.register.AuthRouteRegister', {
                 'parent': Decorated(context),
                 'login_path': self.login_path,

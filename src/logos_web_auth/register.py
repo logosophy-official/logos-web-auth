@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Optional
 
-from logos_cdi.references import Method
+from logos_cdi.abstract import AbstractReference
+from logos_cdi.references import Method, Reference
 from logos_web.abstract import AbstractRouteRegister, AbstractRouter
+from logos_web.register import YamlRouteRegister
+from logos_web_auth.references import ScopedMethod
 
 
 class AuthRouteRegister(AbstractRouteRegister):
@@ -26,6 +30,56 @@ class AuthRouteRegister(AbstractRouteRegister):
         router = router.add_route(self._login_path, ['POST'], Method(self._controller, 'login'), name='auth.login')
         router = router.add_route(self._logout_path, ['POST'], Method(self._controller, 'logout'), name='auth.logout')
         router = router.add_route(self._me_path, ['GET'], Method(self._controller, 'me'), name='auth.me')
+        if self._parent is not None:
+            router = self._parent.define_routes(router)
+        return router
+
+
+class ScopedYamlRouteRegister(YamlRouteRegister):
+    """YamlRouteRegister que lê `auth:` e `scopes:` de cada rota e devolve
+    `ScopedMethod` — a permissão declarada no YAML é validada automaticamente
+    no request (401 anônimo / 403 sem escopo / 303 para `login_path` em GET).
+
+    ATENÇÃO: o `YamlRouteRegister` padrão do logos-web IGNORA os campos `auth` e
+    `scopes` (a rota fica pública). Use este register para rotas com permissão.
+
+    Formato por rota:
+        path: /admin
+        methods: [GET]            # opcional
+        endpoint: pacote.recurso:metodo
+        auth: true                 # opcional: só exige login
+        scopes: [admin]            # opcional: exige login + escopos
+        login_path: /auth/login    # opcional por rota; default do construtor
+    """
+
+    def __init__(self, path: str | Path, parent: Optional[AbstractRouteRegister] = None,
+                 login_path: Optional[str] = None) -> None:
+        super().__init__(path, parent)
+        self._login_path = login_path
+
+    def _parse_endpoint(self, value: str, route: dict) -> AbstractReference:
+        scopes = tuple(route.get('scopes') or ())
+        require_auth = bool(route.get('auth', False)) or bool(scopes)
+        login_path = route.get('login_path', self._login_path)
+        if ':' in value:
+            resource, method = value.split(':', 1)
+            if not require_auth:
+                return Method(resource, method)  # sem permissão: Method puro
+            return ScopedMethod(resource, method, scopes=scopes,
+                                require_auth=True, login_path=login_path)
+        return Reference(value)
+
+    def define_routes(self, router: AbstractRouter) -> AbstractRouter:
+        import yaml
+
+        data = yaml.safe_load(self.path.read_text(encoding='utf-8')) or {}
+        for name, route in (data.get('routes') or {}).items():
+            router = router.add_route(
+                route['path'],
+                list(route.get('methods', ['GET'])),
+                self._parse_endpoint(route['endpoint'], route),
+                name=name,
+            )
         if self._parent is not None:
             router = self._parent.define_routes(router)
         return router
