@@ -120,6 +120,43 @@ escopos> 1,3
 permissão declarada, escopos distintos nas rotas e escopos em uso pelos
 usuários (auditoria rápida de permissões).
 
+## Login via OAuth2/OIDC (opcional)
+
+```python
+WebAuthModule(oauth_providers={
+    'google': {
+        'client_id': '...',
+        # client_secret pode vir da env OAUTH_GOOGLE_CLIENT_SECRET
+        'authorize_url': 'https://accounts.google.com/o/oauth2/v2/auth',
+        'token_url': 'https://oauth2.googleapis.com/token',
+        'userinfo_url': 'https://openidconnect.googleapis.com/v1/userinfo',
+        'jwks_url': 'https://www.googleapis.com/oauth2/v3/certs',
+        'issuer': 'https://accounts.google.com',
+        'scopes': 'openid email profile',
+    },
+})
+```
+
+Fluxo **Authorization Code + PKCE (S256)**, seguro por construção:
+
+- `GET /auth/oauth/<provider>/login` → gera `state` efêmero (AES-256-GCM, AAD =
+  fingerprint do request, TTL 10 min) com o `code_verifier` dentro, grava em
+  cookie HttpOnly e redireciona ao provedor
+- `GET /auth/oauth/<provider>/callback` → valida state (cookie == query,
+  assinatura, TTL, **single-use via denylist**), troca o code **server-to-server**
+  (o `client_secret` nunca vai pro browser), valida `id_token` (assinatura via
+  JWKS, `iss`/`aud`/`exp`/`nonce`) ou cai no userinfo com Bearer
+- Vínculo de conta: por `(provider, sub)`; se não houver, por **email
+  verificado**; se não, cria usuário novo (username derivado do email, sem senha).
+  Email não verificado → recusado (anti account-takeover)
+- Emite a sessão normal (cookie `logos_session`) e redireciona para `next` —
+  só paths relativos (anti open redirect)
+
+Rotas literais por provider configurado (`/auth/oauth/<provider>/...`); provider
+não configurado → 404. Vínculos ficam em `web.auth.oauth.identities`
+(`MemoryOAuthIdentityStore` ou `SqliteOAuthIdentityStore` com email cifrado via
+`crypto.vault`, igual ao user store).
+
 ## Permissões por rota (declarativo, sem tocar no logos-web)
 
 Declare `auth`/`scopes` na própria rota — o handler fica limpo e a validação é

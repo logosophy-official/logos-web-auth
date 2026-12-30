@@ -70,6 +70,14 @@ arquivo antes de alterar o projeto.
   com confirmação; nunca imprime senha/hash; erro → exit 1; Ctrl+C → exit 130.
 - `cli.command:auth:scopes` — `logos auth:scopes`: lista escopos das rotas
   (ScopedMethod) e dos usuários (store.list_all) para auditoria.
+- OAuth2/OIDC opcional (`oauth_providers={...}` no módulo): rotas literais
+  `/auth/oauth/<provider>/login|callback`, fluxo Authorization Code + PKCE,
+  state efêmero single-use com AAD=fingerprint, troca de code server-side,
+  id_token validado via JWKS (RS256/ES256, iss/aud/exp/nonce) ou userinfo,
+  vínculo por (provider, sub) → email verificado → cria usuário. Store de
+  vínculos `web.auth.oauth.identities` (Memory/SQLite, email cifrado via vault).
+  Nunca logar tokens do provedor; client_secret só server-side (env
+  OAUTH_<NAME>_CLIENT_SECRET).
 - `web.middleware.auth` — injeta `web.auth.user`/`web.auth.session` no contexto do request.
 - `web.middleware.auth.required` — 401 (ou redirect 303 em GET se `login_redirect=True`).
 - `web.router_register` — `AuthRouteRegister` encadeado via `parent` (rotas de auth).

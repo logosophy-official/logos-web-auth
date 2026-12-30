@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 
 from logos_cdi.abstract import AbstractReference
 from logos_cdi.references import Method, Reference
@@ -30,6 +30,31 @@ class AuthRouteRegister(AbstractRouteRegister):
         router = router.add_route(self._login_path, ['POST'], Method(self._controller, 'login'), name='auth.login')
         router = router.add_route(self._logout_path, ['POST'], Method(self._controller, 'logout'), name='auth.logout')
         router = router.add_route(self._me_path, ['GET'], Method(self._controller, 'me'), name='auth.me')
+        if self._parent is not None:
+            router = self._parent.define_routes(router)
+        return router
+
+
+class OAuthRouteRegister(AbstractRouteRegister):
+    """Registra rotas OAuth literais por provider configurado:
+    GET {prefix}/{provider}/login e GET {prefix}/{provider}/callback.
+    Só providers declarados ganham rota (desconhecido -> 404 do roteador)."""
+
+    def __init__(self, parent: Optional[AbstractRouteRegister] = None,
+                 controller: str = 'web.auth.oauth.controller',
+                 prefix: str = '/auth/oauth',
+                 providers: Sequence[str] = ()) -> None:
+        self._parent = parent
+        self._controller = controller
+        self._prefix = prefix.rstrip('/')
+        self._providers = tuple(providers)
+
+    def define_routes(self, router: AbstractRouter) -> AbstractRouter:
+        for provider in self._providers:
+            router = router.add_route(f'{self._prefix}/{provider}/login', ['GET'],
+                                     Method(self._controller, 'login'), name=f'auth.oauth.{provider}.login')
+            router = router.add_route(f'{self._prefix}/{provider}/callback', ['GET'],
+                                     Method(self._controller, 'callback'), name=f'auth.oauth.{provider}.callback')
         if self._parent is not None:
             router = self._parent.define_routes(router)
         return router

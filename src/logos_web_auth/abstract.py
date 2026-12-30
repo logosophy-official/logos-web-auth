@@ -116,6 +116,20 @@ class AbstractAuthService(ABC):
         """Revoga a sessão do cookie no servidor (denylist) — logout real, não só limpar cookie."""
 
 
+class AbstractOAuthIdentityStore(ABC):
+    """Contrato do store de vínculos OAuth: (provider, subject) -> user_id e
+    email -> user_id (para vincular conta existente por email verificado)."""
+
+    @abstractmethod
+    async def get_user_id(self, provider: str, subject: str) -> Awaitable[Optional[str]]: ...
+
+    @abstractmethod
+    async def find_by_email(self, email: str) -> Awaitable[Optional[str]]: ...
+
+    @abstractmethod
+    async def link(self, provider: str, subject: str, email: Optional[str], user_id: str) -> Awaitable[None]: ...
+
+
 class AbstractAuthorizer(ABC):
     """Contrato de autorização por escopos: allows/require. Hierarquia por '.':
     escopo pai cobre filho ('admin' cobre 'admin.catalog'); '*' é coringa."""

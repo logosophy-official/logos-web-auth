@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Optional, Sequence
+from typing import Any, Mapping, Optional, Sequence
 
 from logos_cdi.application import AbstractModule
 from logos_cdi.builder import ContextBuilder
@@ -30,7 +30,9 @@ class WebAuthModule(AbstractModule):
                  login_path: str = '/auth/login', logout_path: str = '/auth/logout',
                  me_path: str = '/auth/me', login_redirect: bool = False,
                  register_routes: bool = True, routes_yaml: Optional[str] = None,
-                 user_store_path: Optional[str] = None) -> None:
+                 user_store_path: Optional[str] = None,
+                 oauth_providers: Optional[Mapping[str, Mapping[str, Any]]] = None,
+                 oauth_prefix: str = '/auth/oauth') -> None:
         super().__init__()
         self.cookie_name = cookie_name
         self.session_ttl = session_ttl
@@ -53,6 +55,8 @@ class WebAuthModule(AbstractModule):
         self.register_routes = register_routes
         self.routes_yaml = routes_yaml
         self.user_store_path = user_store_path
+        self.oauth_providers = oauth_providers or {}
+        self.oauth_prefix = oauth_prefix
 
     def define_context(self, context: Any) -> Any:
         builder = ContextBuilder(context)
@@ -146,11 +150,56 @@ class WebAuthModule(AbstractModule):
                 'logout_path': self.logout_path,
                 'me_path': self.me_path,
             })
+        if self.oauth_providers:
+            builder.add_group('web.auth.oauth.provider', r'^web\.auth\.oauth\.provider\:(?P<name>.*)', lazy=True)
+            for name, config in self.oauth_providers.items():
+                builder.add_service(f'web.auth.oauth.provider:{name}', 'logos_web_auth.oauth.OAuthProvider', {
+                    'name': name,
+                    **config,
+                })
+            if self.user_store_path:
+                builder.add_singleton('web.auth.oauth.identities', 'logos_web_auth.oauth_store.SqliteOAuthIdentityStore', {
+                    'path': self.user_store_path,
+                    'vault': Reference('crypto.vault'),
+                })
+            else:
+                builder.add_singleton('web.auth.oauth.identities', 'logos_web_auth.oauth_store.MemoryOAuthIdentityStore', {})
+            builder.add_singleton('web.auth.oauth', 'logos_web_auth.oauth.OAuthService', {
+                'context': Reference('context'),
+                'ephemeral': Reference('crypto.ephemeral'),
+                'sessions': Reference('web.auth.sessions'),
+                'user_store': Reference('web.auth.user_store'),
+                'identities': Reference('web.auth.oauth.identities'),
+                'fingerprinter': Reference('web.auth.fingerprinter'),
+                'limiter': Reference('web.auth.rate_limiter'),
+                'path_prefix': self.oauth_prefix,
+            })
+            builder.add_service('web.auth.oauth.controller', 'logos_web_auth.oauth_controller.OAuthController', {
+                'service': Reference('web.auth.oauth'),
+                'prefix': self.oauth_prefix,
+            })
+            builder.add_service('web.auth.oauth_register', 'logos_web_auth.register.OAuthRouteRegister', {
+                'parent': Reference('web.auth.route_register') if self.register_routes else Decorated(context),
+                'prefix': self.oauth_prefix,
+                'providers': tuple(self.oauth_providers),
+            })
         if self.routes_yaml:
+            if self.oauth_providers:
+                parent = Reference('web.auth.oauth_register')
+            elif self.register_routes:
+                parent = Reference('web.auth.route_register')
+            else:
+                parent = Decorated(context)
             builder.add_service('web.router_register', 'logos_web_auth.register.ScopedYamlRouteRegister', {
                 'path': self.routes_yaml,
-                'parent': Reference('web.auth.route_register') if self.register_routes else Decorated(context),
+                'parent': parent,
                 'login_path': self.login_path if self.login_redirect else None,
+            })
+        elif self.oauth_providers:
+            builder.add_service('web.router_register', 'logos_web_auth.register.OAuthRouteRegister', {
+                'parent': Reference('web.auth.route_register') if self.register_routes else Decorated(context),
+                'prefix': self.oauth_prefix,
+                'providers': tuple(self.oauth_providers),
             })
         elif self.register_routes:
             builder.add_service('web.router_register', 'logos_web_auth.register.AuthRouteRegister', {
