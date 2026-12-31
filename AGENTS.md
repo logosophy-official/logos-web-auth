@@ -152,7 +152,10 @@ uv build --wheel             # gera só a wheel (dist/)
 ## Publicação
 
 CI em `.github/workflows/ci.yml`: `test` em push/PR; `publish` em tags `v*`.
-Para publicar: `git tag v0.1.0 && git push origin v0.1.0`.
+Para publicar: `git tag v0.1.0 && git push origin v0.1.0`. O publish usa
+`fury push --public` (o pacote nasce público para read); se o pacote já
+existir **privado** no Fury, é preciso marcá-lo público no painel — o token
+de push (FURY_TOKEN) não altera visibilidade (403).
 
 ## Filosofias do projeto (logos)
 
