@@ -34,15 +34,16 @@ jobs:
           curl -sL https://github.com/gemfury/cli/releases/download/v1.0.0/fury-cli_1.0.0_Linux_x86_64.tar.gz -o /tmp/fury.tar.gz
           tar -xzf /tmp/fury.tar.gz -C /tmp fury
           install -m 755 /tmp/fury /usr/local/bin/fury
-      - name: Debug fury account/packages
+      - name: Debug fury API routes
         env:
           FURY_TOKEN: ${{ secrets.FURY_TOKEN }}
         run: |
-          U='https://api.fury.io/packages/logos-web-auth/'
-          H='Accept: application/vnd.fury.v1'
-          echo '== GET Bearer:'; curl -s -w '\nHTTP %{http_code}\n' "$U" -H "Authorization: Bearer $FURY_TOKEN" -H "$H" | head -c 500
-          echo '== PATCH Bearer private=false:'; curl -s -w '\nHTTP %{http_code}\n' -X PATCH "$U" -H "Authorization: Bearer $FURY_TOKEN" -H "$H" -H 'Content-Type: application/json' -d '{"private": false}' | head -c 500
-          echo '== PUT Bearer private=false:'; curl -s -w '\nHTTP %{http_code}\n' -X PUT "$U" -H "Authorization: Bearer $FURY_TOKEN" -H "$H" -H 'Content-Type: application/json' -d '{"private": false}' | head -c 500
+          T="Authorization: Bearer $FURY_TOKEN"; H='Accept: application/vnd.fury.v1'; B='https://api.fury.io'
+          for U in "$B/packages/logos-web-auth" "$B/packages/pkg_1A2f2f/" "$B/v1/repos/logosophy/packages/logos-web-auth/" "$B/v1/repos/logosophy/packages/logos-web-auth"; do
+            echo "== GET   $U"; curl -s -o /dev/null -w 'HTTP %{http_code}\n' "$U" -H "$T" -H "$H"
+            echo "== PATCH $U"; curl -s -w ' <- HTTP %{http_code}\n' -X PATCH "$U" -H "$T" -H "$H" -H 'Content-Type: application/json' -d '{"private": false}' | head -c 200
+            echo "== PUT   $U"; curl -s -w ' <- HTTP %{http_code}\n' -X PUT "$U" -H "$T" -H "$H" -H 'Content-Type: application/json' -d '{"private": false}' | head -c 200
+          done
       # --public: o pacote precisa ser público para read; se já existir (ex.:
       # upload anterior), garante a visibilidade via API antes do push
       - name: Publish to Gemfury
