@@ -38,9 +38,11 @@ jobs:
         env:
           FURY_TOKEN: ${{ secrets.FURY_TOKEN }}
         run: |
-          fury whoami
-          fury packages --json 2>&1 | head -c 2000; echo
-          fury versions logos-web-auth --json 2>&1 | head -c 2000; echo
+          U='https://api.fury.io/packages/logos-web-auth/'
+          H='Accept: application/vnd.fury.v1'
+          echo '== GET Bearer:'; curl -s -w '\nHTTP %{http_code}\n' "$U" -H "Authorization: Bearer $FURY_TOKEN" -H "$H" | head -c 500
+          echo '== PATCH Bearer private=false:'; curl -s -w '\nHTTP %{http_code}\n' -X PATCH "$U" -H "Authorization: Bearer $FURY_TOKEN" -H "$H" -H 'Content-Type: application/json' -d '{"private": false}' | head -c 500
+          echo '== PUT Bearer private=false:'; curl -s -w '\nHTTP %{http_code}\n' -X PUT "$U" -H "Authorization: Bearer $FURY_TOKEN" -H "$H" -H 'Content-Type: application/json' -d '{"private": false}' | head -c 500
       # --public: o pacote precisa ser público para read; se já existir (ex.:
       # upload anterior), garante a visibilidade via API antes do push
       - name: Publish to Gemfury
