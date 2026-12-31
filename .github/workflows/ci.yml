@@ -34,11 +34,11 @@ jobs:
           curl -sL https://github.com/gemfury/cli/releases/download/v1.0.0/fury-cli_1.0.0_Linux_x86_64.tar.gz -o /tmp/fury.tar.gz
           tar -xzf /tmp/fury.tar.gz -C /tmp fury
           install -m 755 /tmp/fury /usr/local/bin/fury
-      - name: Debug permissões do token
+      - name: Teste public=true em pacote existente (build 0.1.1)
         env:
           FURY_TOKEN: ${{ secrets.FURY_TOKEN }}
         run: |
-          fury whoami; fury accounts 2>&1 | head -5
-          T="Authorization: Bearer $FURY_TOKEN"; H='Accept: application/vnd.fury.v1'
-          echo '== DELETE version via API:'; curl -s -w ' <- HTTP %{http_code}\n' -X DELETE 'https://api.fury.io/packages/logos-web-auth/versions/0.1.0' -H "$T" -H "$H" | head -c 300
-          echo '== GET package:'; curl -s -w '\nHTTP %{http_code}\n' 'https://api.fury.io/packages/logos-web-auth/' -H "$T" -H "$H" | head -c 400
+          sed -i 's/^version = "0.1.0"/version = "0.1.1"/' pyproject.toml
+          uv build --wheel --out-dir dist2
+          fury push --public --yes --no-input dist2/*
+          curl -s 'https://api.fury.io/packages/logos-web-auth/' -H "Authorization: Bearer $FURY_TOKEN" -H 'Accept: application/vnd.fury.v1' | head -c 500; echo
